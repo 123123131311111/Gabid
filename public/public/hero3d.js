@@ -56,6 +56,24 @@ function hsl2rgb(h,s,l){
   return [Math.round(f(h+1/3)*255),Math.round(f(h)*255),Math.round(f(h-1/3)*255)];
 }
 const SKIN_TINTS={
+  /* 0.10.6.8: Сенсированная «Золотая» — весь образ из золота: тёмное -> бронза, середина -> насыщенное золото, блики -> светлое золото */
+  sensedGold:c=>{ const [h,s,l]=rgb2hsl(c); const L=Math.min(.9,.2+l*.72); return hsl2rgb(43+(h%20)*.12, L>.8?.7:.88, L); },
+  /* 0.10.6.3: четыре обычных скина за 500 — Мэрин «Белый крёстный», Пиромант «Фиолетовый жар», Трибупейнер «Ледяной дробовик», Чип «Неоновый король» */
+  marinWhite:c=>{ const [h,s,l]=rgb2hsl(c); if(l<.07||l>.8) return c;
+    if(s>.45&&l>.3&&l<.75&&((h>=34&&h<=54)||h<14||h>340)) return c;
+    if(h>=10&&h<=40&&s>.3&&l>.42&&l<.78) return c;
+    if(l<.42) return hsl2rgb(44,.2,Math.min(.9,.68+l*.45));
+    return c; },
+  pyroViolet:c=>{ const [h,s,l]=rgb2hsl(c); if(s<.12) return c;
+    if(h>=10&&h<=42&&s<.7&&l>.45&&l<.8) return c;
+    if(h<80||h>335) return hsl2rgb(278+((h<80?h:h-360))*.18,Math.min(.95,s+.05),l);
+    return c; },
+  tribuFrost:c=>{ const [h,s,l]=rgb2hsl(c); return hsl2rgb(198+(h%30)*.25, Math.min(.6,Math.max(.2,s*.5+.12)), Math.min(.95,l*.78+.2)); },
+  chipNeon:c=>{ const [h,s,l]=rgb2hsl(c); const hot=l>.6||s>.55; return hsl2rgb(hot?186:300+(h%30)*.2, Math.min(.95,Math.max(.6,s*.7+.3)), hot?Math.min(.8,l+.04):Math.max(.16,l*.95)); },
+  /* 0.10.6.2 АРКАНА Васпассира: «Чёрно-белый гамбит» — монохром. Герой и «белые» копии: слоновая кость + чёрная одежда; «чёрные» копии: чернильная кожа, белые кристаллы и глаза */
+  vaspassirArcana:c=>{ const [h,s,l]=rgb2hsl(c); const v=l>.62?.97:(l>.45?.72+(l-.45)*1.4:(l>.3?.3+(l-.3)*2.8:l*.32)); return hsl2rgb(0,0,Math.min(.98,v)); },
+  vaspassirArcanaIvory:c=>{ const [h,s,l]=rgb2hsl(c); const v=l>.62?.97:(l>.45?.72+(l-.45)*1.4:(l>.3?.3+(l-.3)*2.8:l*.32)); return hsl2rgb(0,0,Math.min(.98,v)); },
+  vaspassirArcanaInk:c=>{ const [h,s,l]=rgb2hsl(c); const v=l>.62?.95:(l>.5?.34+(l-.5)*2:l*.2); return hsl2rgb(0,0,Math.min(.98,v)); },
   /* 0.10.0.7: три новых скина-перекраски */
   /* Джаггернаут: «Нефритовый самурай» — нефритово-зелёная броня, светлые детали остаются жемчужными */
   juggernautJade:c=>{ const [h,s,l]=rgb2hsl(c); if(l>.88) return c; return hsl2rgb(150+(h%30)*.3, Math.min(.72,Math.max(.32,s*.6+.2)), l>.7?Math.min(.9,l):Math.max(.1,l*.92)); },
@@ -2237,6 +2255,137 @@ MODELS.earthshaker=(S,d,t)=>{
   for(let i=0;i<4;i++){ const a=t*.8+i*1.57; S.box([Math.cos(a)*1.3,.8+Math.sin(t*1.5+i)*.2,Math.sin(a)*1.3],[.2,.18,.2],'#6e6a60',{rot:[a,a,0]}); S.box([Math.cos(a)*1.3,.8+Math.sin(t*1.5+i)*.2,Math.sin(a)*1.3],[.08,.2,.08],'#8bd4ff',{glow:1,rot:[a,a,0]}); }
 };
 
+MODELS.sensed=(S,d,t)=>{
+  /* Сенсированная: девушка в тактической форме с тяжёлым пулемётом */
+  const OLV='#2f3a2c', ORG='#ffb347', HAIR='#ff8fc8', DARK='#1c2218', STEEL='#aeb4bd', GUN='#3a3f48';
+  const hy=2.0;
+  man(S,{face:true,cloth:OLV,arm:OLV,forearm:'#e8b894',legs:'#232a20',boots:'#15181a',toe:ORG,belt:DARK,trim:ORG,cuff:ORG,
+    hair:HAIR,fringe:HAIR,glove:DARK,bracer:ORG,knee:ORG,pad:'#3a4636',padTrim:ORG,
+    armR:[.42,1.2,.7],armL:[-.28,1.14,1.0],
+    fo:{eye:'#2a3a5a',angry:.1,mouth:'smile',brow:HAIR}});
+  /* хвост, повязка и патронная лента крест-накрест */
+  S.tube([0,hy+.1,-.2],[0,1.5,-.55],.12,.07,HAIR,{seg:8});
+  S.ell([0,1.42,-.58],[.09,.2,.09],HAIR,{rings:5,seg:8});
+  S.tube([-.28,hy+.14,.04],[.28,hy+.14,.04],.04,.04,ORG,{seg:8});
+  S.tube([-.36,1.72,.2],[.34,1.02,.32],.05,.05,'#d9a441',{seg:6});
+  for(let i=0;i<6;i++){ const k=i/5; S.box([-.34+k*.68,1.72-k*.7,.24+k*.1],[.06,.09,.06],'#ffcf6a',{shine:.7}); }
+  /* пулемёт: ствол, кожух, ствольная коробка, коробка с лентой, сошки */
+  S.tube([.3,1.22,.15],[.3,1.26,1.55],.09,.08,GUN,{seg:10,shine:.5});
+  S.tube([.3,1.22,.5],[.3,1.25,1.25],.15,.15,STEEL,{seg:10,shine:.7});
+  S.box([.3,1.2,.3],[.2,.22,.5],GUN,{shine:.4});
+  S.box([.3,.98,.32],[.2,.2,.26],'#4a5240');
+  S.tube([.3,1.04,.3],[.3,1.14,.34],.05,.05,'#ffcf6a',{seg:6});
+  S.tube([.3,1.26,1.55],[.3,1.27,1.78],.05,.035,DARK,{seg:8});
+  S.ell([.3,1.27,1.8],[.06,.06,.03],'#ffd27a',{glow:1,rings:3,seg:6});
+  S.tube([.3,1.2,1.1],[.22,.9,1.3],.018,.018,STEEL,{seg:5});
+  S.tube([.3,1.2,1.1],[.38,.9,1.3],.018,.018,STEEL,{seg:5});
+  /* ===== 0.10.6.6: украшения ===== */
+  const GOLD='#ffcf6a', HOT='#ff5a3a', PLATE='#3a4636';
+  /* берет со звездой, наушники и микрофон-гарнитура */
+  S.ell([0,hy+.28,-.05],[.32,.12,.31],OLV,{rings:7,seg:16,shine:.35,rot:[-.1,0,.08]});
+  S.tube([0,hy+.19,-.05],[0,hy+.27,-.05],.27,.29,OLV,{seg:16,shine:.3});
+  S.tube([0,hy+.185,-.05],[0,hy+.2,-.05],.275,.275,ORG,{seg:16,shine:.4});
+  S.box([.13,hy+.31,.22],[.09,.09,.03],GOLD,{glow:1,rot:[.7,0,.785]});
+  S.ell([.13,hy+.31,.235],[.03,.03,.02],HOT,{glow:1,rings:3,seg:6});
+  S.tube([-.29,hy,-.02],[-.35,hy,-.02],.1,.1,DARK,{seg:12,shine:.5});
+  S.tube([-.35,hy,-.02],[-.36,hy,-.02],.07,.07,ORG,{seg:12,glow:1});
+  S.tube([-.3,hy-.03,.06],[-.17,hy-.15,.27],.012,.012,STEEL,{seg:5});
+  S.ell([-.16,hy-.16,.28],[.028,.028,.028],HOT,{glow:1,rings:3,seg:6});
+  /* яркий шарф, развевается */
+  S.tube([0,1.7,0],[0,1.82,0],.21,.18,ORG,{seg:14,shine:.35});
+  S.tube([-.1,1.72,-.17],[-.18+Math.sin(t*3)*.05,1.25,-.5+Math.sin(t*2.4)*.05],.075,.03,ORG,{seg:6});
+  S.tube([.08,1.72,-.17],[.16+Math.sin(t*3+1)*.05,1.12,-.46],.06,.025,GOLD,{seg:6});
+  /* бант на хвосте */
+  S.ell([-.1,1.5,-.58],[.1,.06,.06],ORG,{rings:4,seg:8,glow:1});
+  S.ell([.1,1.5,-.58],[.1,.06,.06],ORG,{rings:4,seg:8,glow:1});
+  S.ell([0,1.5,-.58],[.045,.045,.045],GOLD,{rings:4,seg:8,glow:1});
+  /* наплечники с шипами и светящимися полосами */
+  for(const s of [-1,1]){
+    S.cone([s*.5,1.72,0],[s*.5,1.96,0],.055,GOLD,{seg:6,shine:.8});
+  }
+  /* нагрудная звезда и вторая лента патронов */
+  S.box([-.14,1.46,.31],[.14,.14,.03],GOLD,{glow:1,rot:[0,0,.785],shine:.8});
+  S.ell([-.14,1.46,.33],[.04,.04,.02],HOT,{glow:1,rings:3,seg:6});
+  S.tube([.36,1.72,.2],[-.34,1.02,.32],.04,.04,'#b88a2e',{seg:6});
+  for(let i=0;i<6;i++){ const k=i/5; S.box([.34-k*.68,1.72-k*.7,.24+k*.1],[.06,.09,.06],GOLD,{shine:.8}); }
+  /* рюкзак с боекомплектом и антенной */
+  S.box([0,1.2,-.34],[.5,.56,.22],PLATE,{shine:.3});
+  S.box([0,1.2,-.46],[.38,.4,.06],'#4a5240',{shine:.3});
+  for(const s of [-1,1]) S.box([s*.14,1.2,-.5],[.07,.3,.03],ORG,{glow:1});
+  S.tube([-.34,1.02,-.34],[.34,1.02,-.34],.04,.04,ORG,{seg:6});
+  S.tube([.36,1.5,-.36],[.36,1.95,-.36],.015,.01,STEEL,{seg:5});
+  S.ell([.36,1.97,-.36],[.045,.045,.045],HOT,{glow:1,rings:4,seg:6});
+  /* пулемёт: светящиеся кольца, оптика, дульный тормоз */
+  for(const z of [.6,.85,1.1]) S.tube([.3,1.24,z],[.3,1.24,z+.04],.158,.158,ORG,{glow:1,seg:10});
+  S.box([.3,1.4,.45],[.07,.07,.5],GUN,{shine:.5});
+  S.tube([.3,1.45,.2],[.3,1.45,.75],.055,.055,DARK,{seg:8,shine:.6});
+  S.ell([.3,1.45,.77],[.05,.05,.02],HOT,{glow:1,rings:3,seg:6});
+  S.tube([.3,1.27,1.7],[.3,1.27,1.82],.085,.085,STEEL,{seg:8,shine:.8});
+  S.box([.3,1.27,1.76],[.2,.03,.04],DARK);
+  /* вокруг героини вращаются золотые гильзы, под ногами — огненное кольцо */
+  for(let i=0;i<4;i++){
+    const a=t*1.2+i*1.5708;
+    S.box([Math.cos(a)*.95,1.05+Math.sin(t*2+i)*.06,Math.sin(a)*.95],[.045,.12,.045],GOLD,{glow:1,rot:[0,-a,0]});
+  }
+  S.ring([0,.05,0],.95,.035,ORG,{glow:1,n:28,phase:t*.6});
+  S.ring([0,.05,0],1.12,.02,GOLD,{glow:1,n:32,phase:-t*.4});
+};
+/* 0.10.6.6: робот-преследователь Сенсированной */
+MODELS.sense_robot=(S,d,t,pose)=>{
+  const enemy=(((d&&d.skinId)||'t0').charAt(1)==='1');
+  const LED=enemy?'#ff5a4a':'#7dffb0';
+  const ORG='#ffb347', HOT='#ff5a3a', OLV='#4a5a48', OLV2='#2f3a2c', STEEL='#aeb4bd', DARK='#1c2218', GOLD='#ffcf6a';
+  const kind=pose&&pose.kind, p=(pose&&pose.p)||0;
+  const wk=kind==='walk'?Math.sin(p*Math.PI*2):0, at=kind==='attack'?Math.sin(Math.min(1,p)*Math.PI):0;
+  const lunge=at*.35, bob=Math.abs(wk)*.05;
+  /* ноги-гидравлика */
+  for(const s of [-1,1]){
+    const sw=wk*s*.3;
+    S.tube([s*.26,1.0+bob,0],[s*.28,.5,.08+sw*.5],.14,.11,OLV2,{seg:8,shine:.5});
+    S.tube([s*.28,.5,.08+sw*.5],[s*.28,.14,.02+sw],.11,.09,STEEL,{seg:8,shine:.7});
+    S.box([s*.28,.08,.1+sw],[.26,.14,.46],DARK,{shine:.4});
+    S.box([s*.28,.12,.28+sw],[.2,.06,.14],ORG,{glow:1});
+    S.ell([s*.28,.5,.08+sw*.5],[.14,.14,.14],OLV,{rings:5,seg:8,shine:.5});
+  }
+  /* корпус с оранжевым ядром */
+  S.box([0,1.35+bob,.02+lunge*.3],[.86,.7,.6],OLV,{shine:.45});
+  S.box([0,1.35+bob,.33+lunge*.3],[.6,.46,.06],OLV2,{shine:.5});
+  S.ell([0,1.38+bob,.38+lunge*.3],[.17,.17,.06],ORG,{glow:1,rings:5,seg:10});
+  S.ell([0,1.38+bob,.4+lunge*.3],[.08,.08,.04],'#fff2b0',{glow:1,rings:4,seg:8});
+  S.box([0,1.02+bob,0],[.62,.2,.46],OLV2,{shine:.4});
+  S.tube([-.38,1.1+bob,.3],[.38,1.7+bob,.3],.03,.03,GOLD,{seg:5,shine:.8});
+  /* плечи-броня с шипами */
+  for(const s of [-1,1]){
+    S.ell([s*.55,1.68+bob,0],[.22,.13,.24],OLV2,{rings:5,seg:10,shine:.6});
+    S.tube([s*.55,1.62+bob,0],[s*.55,1.65+bob,0],.23,.23,ORG,{seg:12,glow:1});
+    S.cone([s*.55,1.78+bob,0],[s*.58,2.05+bob,-.03],.06,GOLD,{seg:5,shine:.8});
+  }
+  /* руки с клинками: при ударе выбрасываются вперёд */
+  for(const s of [-1,1]){
+    const side=s>0?1:-1, swing=at*(s>0?1:.6);
+    const hx=s*.62, hz=.2+swing*.7+wk*s*.1;
+    S.tube([s*.55,1.62+bob,0],[hx,1.2+bob,hz-.1],.13,.1,OLV2,{seg:8,shine:.5});
+    S.ell([hx,1.2+bob,hz-.1],[.12,.12,.12],STEEL,{rings:4,seg:8,shine:.7});
+    S.tube([hx,1.2+bob,hz-.1],[hx,1.12+bob,hz+.18],.1,.09,OLV,{seg:8,shine:.5});
+    S.box([hx,1.1+bob,hz+.55],[.07,.1,.7],STEEL,{shine:.9});
+    S.box([hx,1.1+bob,hz+.55],[.08,.03,.64],at>0.05?HOT:ORG,{glow:1});
+    S.cone([hx,1.1+bob,hz+.9],[hx,1.1+bob,hz+1.1],.05,STEEL,{seg:4,shine:.9});
+  }
+  /* голова с визором цвета команды */
+  S.box([0,2.0+bob,.06+lunge*.3],[.5,.36,.42],OLV2,{shine:.5});
+  S.box([0,2.02+bob,.28+lunge*.3],[.4,.1,.04],LED,{glow:1});
+  for(const s of [-1,1]) S.ell([s*.12,2.02+bob,.3+lunge*.3],[.05,.05,.03],'#ffffff',{glow:1,rings:3,seg:6});
+  S.box([0,2.22+bob,.04],[.1,.07,.3],ORG,{glow:1});
+  S.tube([.18,2.18+bob,-.05],[.22,2.62+bob,-.1],.012,.01,STEEL,{seg:5});
+  S.ell([.22,2.64+bob,-.1],[.045,.045,.045],HOT,{glow:1,rings:4,seg:6});
+  /* ранец-двигатель с огнём */
+  S.box([0,1.45+bob,-.4],[.5,.5,.22],OLV2,{shine:.35});
+  for(const s of [-1,1]){
+    S.tube([s*.15,1.25+bob,-.5],[s*.15,1.0+bob,-.5],.09,.07,STEEL,{seg:8,shine:.7});
+    S.cone([s*.15,1.0+bob,-.5],[s*.15,.72+Math.sin(t*20+s)*.06+bob,-.5],.07,HOT,{seg:6,glow:1});
+  }
+  S.ring([0,.04,0],.7,.03,ORG,{glow:1,n:20,phase:t*1.2});
+};
 MODELS.sniper=(S,d,t)=>{
   /* Снайпер (дварф, как в референсе): красная куртка, жёлтые манжеты,
      розовые уши/нос/руки, пышная белая борода, кепка с очками (зелёная линза)
@@ -2609,7 +2758,9 @@ function draw(ctx,def,x,y,w,h,o){
 const SPR={}, SPR_META={};
 let sprT0=0, sprMade=0, sprCount=0;
 const nowMs=()=>(typeof performance!=='undefined'?performance.now():Date.now());
-const ANG=16, ANG_A=8, FR=3, FR_DT=.23, BATTLE_PITCH=.5, SPR_CAP=1200;
+/* 0.10.8.2: кэш спрайтов больше (заранее считаются все кадры ударов), но на устройствах с ≤4 ГБ памяти — как раньше */
+const LOW_MEM=(typeof navigator!=='undefined'&&navigator.deviceMemory&&navigator.deviceMemory<=4);
+const ANG=16, ANG_A=8, FR=3, FR_DT=.23, BATTLE_PITCH=.5, SPR_CAP=LOW_MEM?1200:2000;
 /* какие бойцы умеют позы (удар / каст) и какие позы покрывает спрайт */
 const ANIM={ chip:[{kind:'walk',p:.25},{kind:'walk',p:.75},{kind:'attack',p:.28},{kind:'attack',p:.5},{kind:'cast',slot:0,p:.3},{kind:'cast',slot:0,p:.55},{kind:'cast',slot:1,p:.32},{kind:'cast',slot:1,p:.7},
   {kind:'cast',slot:2,p:.3},{kind:'cast',slot:2,p:.6},{kind:'cast',slot:3,p:.38},{kind:'cast',slot:3,p:.62}] };
@@ -2624,7 +2775,7 @@ function meta(def,radius){
   const key=def.id+'|'+(def.skinId||'')+'|'+radius;
   if(SPR_META[key]) return SPR_META[key];
   // базовые габариты (поза покоя) определяют масштаб, чтобы боец не уменьшался из-за замаха
-  const e0={y:1,r:.6}; extents(def,{kind:'idle'},e0);
+  const e0={y:1,r:.6}; RM_BASE=true; try{ extents(def,{kind:'idle'},e0); } finally { RM_BASE=false; }
   const maxY=Math.min(e0.y,3.6), maxR=Math.min(e0.r,1.8);
   // габариты холста — по всем позам (замах над головой, кольца на земле и т.п.)
   const eA={y:e0.y,r:e0.r}; for(const ps of (ANIM[def.id]||[])) extents(def,ps,eA);
@@ -2644,6 +2795,9 @@ function meta(def,radius){
    остаётся только дешёвая putImageData. Пока спрайт не готов, показывается
    ближайший уже готовый кадр. Если воркер недоступен — старый путь с бюджетом. */
 const SELF_SRC=(typeof document!=='undefined'&&document.currentScript&&document.currentScript.src)||null;
+/* 0.10.8.1: на экранах высокой плотности (телефоны, ноутбуки с масштабом 150%+) спрайты бойцов хранятся
+   в 1.5× разрешении — модели заметно чётче. Воркер и так рендерит их с запасом (2×), лишней работы нет. */
+const SPR_K=(typeof window!=='undefined'&&(window.devicePixelRatio||1)>=1.5&&!(typeof navigator!=='undefined'&&navigator.deviceMemory&&navigator.deviceMemory<=2))?1.5:1;
 let WK=null, WK_STATE=0;                       // 0 — не пробовали, 1 — работает, -1 — недоступен
 const PEND=new Set(), META_PEND=new Set(), BAD=new Set();
 let sprFrame=0, sprLast=0, sprSlow=false;
@@ -2664,9 +2818,9 @@ function onWorkerMsg(e){
     const m=SPR_META[d.mkey]; if(!m) return;
     const res={data:new Uint8ClampedArray(d.data),glow:d.glow?new Uint8ClampedArray(d.glow):null,W:d.W,H:d.H};
     const hi=toCanvas(res,'spr');
-    const cv=mkCanvas(m.W,m.H), g=cv.getContext('2d');
+    const cv=mkCanvas(Math.round(m.W*SPR_K),Math.round(m.H*SPR_K)), g=cv.getContext('2d');
     g.imageSmoothingEnabled=true; g.imageSmoothingQuality='high';
-    g.drawImage(hi,0,0,m.W,m.H);
+    g.drawImage(hi,0,0,cv.width,cv.height);
     storeSprite(d.key,{canvas:cv,ax:m.ax,ay:m.ay,w:m.W,h:m.H,u:sprFrame});
   }
 }
@@ -2771,9 +2925,9 @@ function battleSprite(def,radius,facing,time,anim,probe){
   sprMade++;
   const res=spriteRaw(def,m,animated,pose,fr,ang);
   const hi=toCanvas(res,'spr');
-  const cv=mkCanvas(m.W,m.H), g=cv.getContext('2d');
+  const cv=mkCanvas(Math.round(m.W*SPR_K),Math.round(m.H*SPR_K)), g=cv.getContext('2d');
   g.imageSmoothingEnabled=true; g.imageSmoothingQuality='high';
-  g.drawImage(hi,0,0,m.W,m.H);
+  g.drawImage(hi,0,0,cv.width,cv.height);
   s={canvas:cv,ax:m.ax,ay:m.ay,w:m.W,h:m.H,u:sprFrame};
   storeSprite(key,s); return s;
 }
@@ -2820,10 +2974,22 @@ function prewarm(list){
     for(let a=0;a<ANG;a++) for(let k=0;k<FR;k++) WARM.push([def,r,a/ANG*Math.PI*2,k*FR_DT+.01,null]);
     for(let a=0;a<ANG_A;a++) for(let ph=0;ph<8;ph++) WARM.push([def,r,a/ANG_A*Math.PI*2,0,{kind:'walk',p:(ph+.5)/8}]);
   }
+  /* 0.10.8.2: заранее считаем ВСЕ кадры удара (раньше — только покой и ходьба, а удар дорисовывался прямо в бою:
+     пока кадр не готов, показывался соседний — анимация «дёргалась»). Затем — кадры способностей своего героя. */
+  const heroesOnly = list.filter(pair => pair[0] && MODELS[pair[0].id] && pair[0].id.indexOf('mon_') !== 0 && ANIM[pair[0].id]);
+  for(const pair of heroesOnly){
+    const def=pair[0], r=Math.round(pair[1]||24);
+    for(let a=0;a<ANG_A;a++) for(let q=1;q<=ANIM_Q;q++) WARM.push([def,r,a/ANG_A*Math.PI*2,0,{kind:'attack',p:q/ANIM_Q}]);
+  }
+  if(heroesOnly.length&&!LOW_MEM){
+    const def=heroesOnly[0][0], r=Math.round(heroesOnly[0][1]||24);
+    const slots=[...new Set((ANIM[def.id]||[]).filter(ps=>ps.kind==='cast').map(ps=>ps.slot))];
+    for(const slot of slots) for(let a=0;a<ANG_A;a++) for(let q=1;q<=ANIM_Q;q++) WARM.push([def,r,a/ANG_A*Math.PI*2,0,{kind:'cast',slot,p:q/ANIM_Q}]);
+  }
 }
 function pumpWarm(){
   let guard=0;
-  while(WARM.length&&PEND.size<3&&guard++<4){
+  while(WARM.length&&PEND.size<4&&guard++<6){
     const it=WARM[0], probe={};
     battleSprite(it[0],it[1],it[2],it[3],it[4],probe);
     if(probe.key===undefined) break;         // метаданные ещё считаются в воркере
@@ -3883,6 +4049,21 @@ function vaspModel(P){
     for(let i=0;i<4;i++) S.box([-.1+i*.07,1.18,.2],[.025,.12,.02],P.dark);
     /* зелёные гранаты на поясе */
     for(const s of [-1,1]) S.ell([s*.3,.98,.22],[.07,.09,.07],'#58b83a',{rings:5,seg:8,shine:.6});
+    /* 0.10.6.2: аркана «Чёрно-белый гамбит» — шахматная корона, нимб и крылья из чёрных и белых перьев */
+    if(d && d.skinId && String(d.skinId).split('+')[0].indexOf('vaspassirArcana')===0){
+      const CW='#ffffff', CB='#0a0a0a';
+      for(let i=0;i<6;i++){
+        const a=i/6*Math.PI*2, x=Math.cos(a)*.2, z=Math.sin(a)*.2;
+        S.cone([x,2.22,z],[x*1.25,2.58+(i%2)*.12,z*1.25],.065,i%2?CW:CB,{seg:5,shine:.8});
+      }
+      S.ring([0,2.86,0],.42,.03,CW,{glow:1,n:20,axis:'y'});
+      S.ring([0,2.86,0],.5,.014,CB,{n:20,axis:'y'});
+      for(const s of [-1,1]) for(let k=0;k<4;k++){
+        S.tube([s*.12,1.7-k*.1,-.2],[s*(.55+k*.2),2.15+k*.12-k*.22,-.5-k*.06],.07-k*.012,.012,k%2?CW:CB,{seg:6,shine:.6});
+      }
+      S.ring([0,1.0,.02],.26,.04,CB,{n:12,axis:'y'});
+      for(let i=0;i<8;i++){ const a=i/8*Math.PI*2; S.box([Math.cos(a)*.27,1.0,.02+Math.sin(a)*.27],[.07,.07,.07],i%2?CW:CB); }
+    }
     const _h=hmark(S);
     /* посох с кристаллом в правой руке */
     S.tube([.5,.1,.62],[.5,2.55,.62],.045,.04,P.dark,{seg:8,shine:.4});
@@ -4446,6 +4627,42 @@ MODELS.marin=(S,d,t,pose)=>{
 ANIM.marin=[{kind:'attack',p:.3},{kind:'attack',p:.58},{kind:'walk',p:.25},{kind:'walk',p:.75}];
 
 /* ---------- Выселки — двухголовый красный орк (0.10.1) ---------- */
+
+/* 0.10.6.9: Прок — тяжёлый стрелок с огромной пушкой */
+MODELS.prok=(S,d,t)=>{
+  const ARM='#4a3a32', STL='#9aa4b0', DRK='#23201e', ORG=d&&d.color2||'#ffb13b', GUN='#3a3f48', HOT='#ff5a2a';
+  const hy=1.95;
+  man(S,{face:true,bulk:1.2,gap:.22,headY:hy,cloth:ARM,arm:ARM,forearm:'#d9a47c',glove:DRK,legs:'#2c2622',boots:'#18161a',toe:ORG,
+    belt:DRK,trim:ORG,cuff:ORG,bracer:STL,knee:STL,pad:'#5a4a40',padTrim:ORG,
+    armR:[.45,1.2,.75],armL:[-.3,1.14,1.05],
+    fo:{eye:'#2a2a33',angry:.5,mouth:'stern',brow:'#2a1c14'}});
+  /* шлем и очки-визор */
+  S.ell([0,hy+.12,-.02],[.32,.24,.32],STL,{rings:7,seg:14,shine:.6});
+  S.tube([0,hy+.02,0],[0,hy+.08,0],.34,.34,DRK,{seg:16,shine:.3});
+  S.box([0,hy+.04,.27],[.34,.08,.03],HOT,{glow:1});
+  S.box([0,hy+.36,-.02],[.04,.16,.28],ORG,{shine:.5});
+  /* бронепластины на груди и плечах */
+  S.ell([0,1.5,.2],[.4,.3,.18],STL,{rings:6,seg:12,shine:.6});
+  S.box([0,1.5,.36],[.12,.34,.03],ORG,{shine:.7});
+  for(const s of [-1,1]) S.ell([s*.5,1.7,0],[.2,.14,.2],STL,{rings:5,seg:10,shine:.6});
+  /* пушка: длинный ствол, дульный тормоз, патронник, прицел, сошки */
+  S.tube([.4,1.22,.0],[.4,1.26,2.1],.15,.12,GUN,{seg:12,shine:.5});
+  S.tube([.4,1.22,.5],[.4,1.25,1.5],.21,.21,STL,{seg:12,shine:.7});
+  for(const z of [.8,1.2,1.6]) S.tube([.4,1.24,z],[.4,1.24,z+.06],.23,.23,ORG,{seg:12,shine:.6});
+  S.box([.4,1.18,.25],[.26,.28,.6],GUN,{shine:.4});
+  S.box([.4,.9,.3],[.24,.26,.3],'#4a4036');
+  S.tube([.4,1.26,2.1],[.4,1.27,2.36],.16,.2,DRK,{seg:10,shine:.5});
+  S.ell([.4,1.27,2.38],[.1,.1,.03],HOT,{glow:1,rings:3,seg:8});
+  S.tube([.4,1.42,.5],[.4,1.5,.5],.04,.04,STL,{seg:6});
+  S.tube([.4,1.52,.35],[.4,1.52,.85],.07,.07,GUN,{seg:8,shine:.6});
+  S.ell([.4,1.52,.87],[.05,.05,.02],'#7dff5a',{glow:1,rings:3,seg:6});
+  S.tube([.4,1.2,1.3],[.28,.82,1.6],.02,.02,STL,{seg:5});
+  S.tube([.4,1.2,1.3],[.52,.82,1.6],.02,.02,STL,{seg:5});
+  /* патронташ */
+  S.tube([-.36,1.72,.2],[.34,1.02,.32],.06,.06,'#6a4a2a',{seg:6});
+  for(let i=0;i<5;i++){ const k=i/4; S.box([-.34+k*.68,1.72-k*.7,.25+k*.1],[.07,.1,.07],ORG,{shine:.7}); }
+};
+
 MODELS.vyselki=(S,d,t,pose)=>{
   const SK='#c0302a',SK2='#8c1d19',SK3='#e0584a',DK='#3a0b0a',IRON='#2b2a30',IRON2='#4d4c57',LEA='#4a2e20',LEA2='#6b4630',
         BONE='#efe3c2',BONE2='#b9aa86',EYE='#ffd23a',GLOW=d.color2||'#ffd23a',WOOD='#5a3a22';
@@ -4597,6 +4814,7 @@ MODELS.vyselki=(S,d,t,pose)=>{
   for(let i=0;i<3;i++){ const a=t*1.1+i*2.1; S.box([Math.cos(a)*1.0,1.1+Math.sin(t*1.5+i)*.3+i*.3,Math.sin(a)*1.0],[.04,.04,.04],i%2?GLOW:'#ff5a3a',{glow:1,rot:[a,a,0]}); }
 };
 ANIM.vyselki=[{kind:'attack',p:.3},{kind:'attack',p:.58},{kind:'walk',p:.25},{kind:'walk',p:.75}];
+ANIM.prok=[{kind:'attack',p:.3},{kind:'attack',p:.58},{kind:'walk',p:.25},{kind:'walk',p:.75}];
 
 /* Пёс Выселок (призываемый): красно-бурый гончий зверь с шипами */
 MODELS.vy_dog=(S,d,t,pose)=>{
@@ -4634,6 +4852,7 @@ MODELS.vy_dog=(S,d,t,pose)=>{
   S.tube([0,1.1,-.95],[0,1.25+Math.sin(t*9)*.1,-1.5],.15,.07,F2,{seg:8});
 };
 ANIM.vy_dog=[{kind:'attack',p:.3},{kind:'attack',p:.58},{kind:'walk',p:.25},{kind:'walk',p:.75}];
+ANIM.sense_robot=[{kind:'attack',p:.3},{kind:'attack',p:.58},{kind:'walk',p:.25},{kind:'walk',p:.75}];
 
 /* ---- точка входа Web Worker (тот же файл, без DOM) ---- */
 if(typeof document==='undefined'&&typeof self!=='undefined'&&typeof importScripts==='function'){
@@ -4660,6 +4879,454 @@ if(typeof document==='undefined'&&typeof self!=='undefined'&&typeof importScript
     }catch(err){ self.postMessage({t:'err',key:d.key,message:String(err&&err.message||err)}); }
   };
 }
+/* ---------- 0.10.6.3: доп. детали моделей для четырёх обычных скинов ---------- */
+{
+  const TAUX=Math.PI*2;
+  const SKX={
+    marinWhite:(S,t)=>{
+      const G='#f0c94f',G2='#b8860b';
+      for(const s of [-1,1]){
+        S.ell([s*.5,1.76,0],[.2,.06,.15],G,{rings:4,seg:8,shine:.9});
+        for(let k=0;k<3;k++) S.tube([s*(.4+k*.1),1.72,0],[s*(.4+k*.1),1.52,0],.016,.012,G,{seg:5,shine:.8});
+      }
+      S.ell([-.24,1.52,.4],[.055,.055,.03],'#e02a40',{rings:4,seg:8,shine:.7});
+      for(let i=0;i<4;i++){
+        const a=t*1.4+i*Math.PI/2, x=Math.cos(a)*.95, z=Math.sin(a)*.95, y=1.1+Math.sin(t*2+i*1.7)*.2;
+        S.tube([x,y,z],[x,y+.035,z],.11,.11,G,{seg:12,shine:.9,glow:1});
+        S.tube([x,y+.035,z],[x,y+.04,z],.07,.07,G2,{seg:10});
+      }
+    },
+    pyroViolet:(S,t)=>{
+      for(let i=0;i<5;i++){
+        const a=t*1.1+i*TAUX/5, x=Math.cos(a)*.9, z=Math.sin(a)*.9, y=.5+Math.sin(t*3+i)*.15, hh=.55+Math.sin(t*5+i)*.1;
+        S.cone([x,y,z],[x,y+hh,z],.13,'#b05cff',{seg:6,glow:1});
+        S.cone([x,y,z],[x,y+hh*.55,z],.07,'#f0d0ff',{seg:5,glow:1});
+      }
+      for(const s of [-1,1]) S.cone([s*.5,1.75,0],[s*.64,2.3,-.05],.1,'#8a3cff',{seg:5,glow:1});
+    },
+    tribuFrost:(S,t)=>{
+      for(let i=0;i<6;i++){
+        const a=t*.8+i*TAUX/6, x=Math.cos(a)*.95, z=Math.sin(a)*.95, y=1.0+Math.sin(t*2+i)*.12;
+        S.cone([x,y,z],[x*1.2,y+.4,z*1.2],.09,'#bfeaff',{seg:5,shine:.9,glow:1});
+      }
+      for(const s of [-1,1]) S.cone([s*.5,1.8,0],[s*.75,2.5,0],.12,'#d8f4ff',{seg:5,shine:.9});
+      S.ring([0,.06,0],.75,.03,'#9fdcff',{glow:1,n:18,axis:'y'});
+    },
+    chipNeon:(S,t)=>{
+      S.ring([0,1.05+Math.sin(t*2)*.1,0],.85,.025,'#00f5ff',{glow:1,n:20,axis:'y'});
+      S.ring([0,1.6-Math.sin(t*2)*.1,0],.7,.02,'#ff2bd6',{glow:1,n:20,axis:'y'});
+      for(let i=0;i<4;i++){
+        const a=-t*1.3+i*Math.PI/2, x=Math.cos(a)*.9, z=Math.sin(a)*.9, y=1.3+Math.sin(t*3+i)*.2;
+        S.box([x,y,z],[.08,.08,.08],i%2?'#00f5ff':'#ff2bd6',{glow:1,rot:[a,a,0]});
+      }
+    }
+  };
+  for(const id of ['marin','pyro','tribupainer','chip']){
+    const m=MODELS[id]; if(!m) continue;
+    MODELS[id]=function(S,d,t,pose){
+      const r=m.apply(this,arguments);
+      try{ const sk=d&&d.skinId?String(d.skinId).split('+')[0]:''; const f=SKX[sk]; if(f) f(S,t||0); }catch(e){}
+      return r;
+    };
+  }
+}
+/* =========================================================
+   0.10.9 — РЕМАСТЕР 10 ГЕРОЕВ
+   Голли, Иллюзионист, Трибупейнер, Охотник на магов, Электрический Гоша, Ригина, Васпассир, Псих, Мэрин, Гриша.
+   Поверх прежних моделей (узнаваемость сохраняется):
+   • новые детали: доспехи, украшения, аксессуары, оружие, плащи, ткани;
+   • живые эффекты в покое: парящие предметы, частицы, свечение, ауры;
+   • анимация всего тела: дыхание, покачивание при ходьбе, замах с откатом корпуса, разворот в удар
+     и шаг вперёд, приседание перед заклинанием и подъём на ульте;
+   • тематические детали для скинов (аркана сохраняет свои эффекты и получает новое тело).
+   ========================================================= */
+/* =========================================================
+   0.10.9 — РЕМАСТЕР 10 ГЕРОЕВ
+   Голли, Иллюзионист, Трибупейнер, Охотник на магов, Электрический Гоша, Ригина, Васпассир, Псих, Мэрин, Гриша.
+   Поверх прежних моделей (узнаваемость сохраняется):
+   • новые детали: доспехи, украшения, аксессуары, оружие, плащи, ткани;
+   • живые эффекты в покое: парящие предметы, частицы, свечение, ауры;
+   • анимация всего тела: дыхание, покачивание при ходьбе, замах с откатом корпуса, разворот в удар
+     и шаг вперёд, приседание перед заклинанием и подъём на ульте;
+   • тематические детали для скинов (аркана сохраняет свои эффекты и получает новое тело).
+   ========================================================= */
+/* =========================================================
+   0.10.9 — РЕМАСТЕР 10 ГЕРОЕВ
+   Голли, Иллюзионист, Трибупейнер, Охотник на магов, Электрический Гоша, Ригина, Васпассир, Псих, Мэрин, Гриша.
+   Поверх прежних моделей (узнаваемость сохраняется):
+   • новые детали: доспехи, украшения, аксессуары, оружие, плащи, ткани;
+   • живые эффекты в покое: парящие предметы, частицы, свечение, ауры;
+   • анимация всего тела: дыхание, покачивание при ходьбе, замах с откатом корпуса, разворот в удар
+     и шаг вперёд, приседание перед заклинанием и подъём на ульте;
+   • тематические детали для скинов (аркана сохраняет свои эффекты и получает новое тело).
+   ========================================================= */
+let RM_BASE=false;   /* при расчёте масштаба спрайта — габариты прежней модели, чтобы герой не «уменьшился» из-за новых парящих деталей */
+const RM_IDS=['golly','illusionist','tribupainer','mageHunter','electricGosha','regina','vaspassir','psih','marin','grisha'];
+const RM_TAU=Math.PI*2;
+const rmSkin=d=>String((d&&d.skinId)||'').split('+')[0];
+const rmFr=(t,k)=>t-Math.floor(t);
+/* ---- маленькие строительные блоки ---- */
+function rmFlake(S,p,r,col,spin){                         // снежинка: три перекрещенных луча с веточками
+  for(let i=0;i<3;i++){ const a=spin+i*Math.PI/3, d=[Math.cos(a)*r,Math.sin(a)*r,0];
+    S.obox(sub(p,d),add(p,d),r*.16,r*.08,col,{glow:1,hint:[0,0,1]});
+    for(const s of [-1,1]){ const q=add(p,mul(d,s*.55)), b=a+s*.0; for(const w of [-1,1]){ const e=[Math.cos(a+w*.8)*r*.3*s,Math.sin(a+w*.8)*r*.3*s,0]; S.obox(q,add(q,e),r*.1,r*.06,col,{glow:1,hint:[0,0,1]}); } } }
+}
+function rmCard(S,p,yaw,roll,face,suit){                 // игральная карта с мастью
+  S.box(p,[.2,.28,.012],face,{rot:[0,yaw,roll],shine:.7});
+  const n=[Math.sin(yaw)*.012,0,Math.cos(yaw)*.012];
+  S.box(add(p,n),[.07,.07,.006],suit,{rot:[0,yaw,roll+.785],glow:1});
+}
+function rmPetal(S,p,a,col,sz){ S.ell(p,[.07*sz,.022*sz,.045*sz],col,{rings:3,seg:6,rot:[a,a*1.7,a*.6],shine:.5}); }
+function rmBolt(S,a,b,n,seed,col,w){                     // ломаная молния между двумя точками
+  let prev=a; const d=sub(b,a), L=len(d);
+  for(let i=1;i<=n;i++){ const u=i/n; let q=lerp(a,b,u);
+    if(i<n){ const j=Math.sin(seed*7.1+i*3.7)*L*.13, k=Math.cos(seed*5.3+i*2.9)*L*.13; q=add(q,[j,k*.6,k]); }
+    S.obox(prev,q,w||.03,w||.03,col,{glow:1}); prev=q; }
+}
+function rmFur(S,c,R,n,r,col,y2){ for(let i=0;i<n;i++){ const a=i/n*RM_TAU; S.ell([c[0]+Math.cos(a)*R,c[1]+(i%2)*(y2||.02),c[2]+Math.sin(a)*R],[r,r*.8,r],col,{rings:4,seg:7,shine:.15}); } }
+function rmDrape(S,top,bot,w,z,col,lin,t,n,wave){            // длинный плащ из полос, колышется
+  n=n||7; for(let i=0;i<n;i++){ const u=(i-(n-1)/2)/((n-1)/2), x=u*w/2, sw=Math.sin(t*1.8+i*.9)*(wave||.05);
+    const a=[x*.7,top,z-.02*Math.abs(u)], b=[x*1.15,bot,z-.22-.08*Math.abs(u)+sw];
+    S.obox(a,b,w/n*1.12,.05,col,{hint:[0,0,1]});
+    if(lin) S.obox(add(a,[0,0,.03]),add(b,[0,0,.03]),w/n*1.0,.02,lin,{hint:[0,0,1]}); } }
+function rmPuff(S,p,r,col){ S.ell(p,[r,r*.85,r],col,{rings:4,seg:7,shine:.05}); }
+function rmSmoke(S,base,t,n,col,h){ for(let i=0;i<n;i++){ const ph=rmFr(t*.45+i/n), w=.04+.1*ph, sz=.035*(1-ph*.6); S.box(add(base,[Math.sin(t*1.7+i*2)*w,ph*(h||.6),Math.cos(t*1.3+i)*w*.5]),[sz,sz,sz],col,{rot:[ph*5,i,ph*3],shine:.05}); } }
+function rmGem(S,p,r,col){ S.ell(p,[r,r*1.25,r],col,{rings:4,seg:6,shine:.95,glow:1}); S.ell(add(p,[-r*.3,r*.4,r*.5]),[r*.3,r*.3,r*.2],'#ffffff',{rings:3,seg:4,glow:1}); }
+function rmRune(S,c,R,n,t,col,ax){ for(let i=0;i<n;i++){ const a=t+i/n*RM_TAU; const p=ax==='z'?add(c,[Math.cos(a)*R,Math.sin(a)*R,0]):add(c,[Math.cos(a)*R,0,Math.sin(a)*R]); S.box(p,[.06,.1,.015],col,{glow:1,rot:[0,ax==='z'?0:-a,a*2]}); } }
+
+/* ---- анимация всего тела ---- */
+const RM_MELEE={regina:1,mageHunter:1,electricGosha:1,psih:1};
+function rmBody(S,m0,id,d,pose,t){
+  const cfg=GA[id]; let rp=pose||{kind:'idle'};
+  if(rp.kind==='show') rp=cfg?gaResolve(cfg,rp,t):{kind:'idle',p:0};
+  const k=rp.kind||'idle', p=rp.p||0, hit=(cfg&&cfg.hit)||.5, melee=!!RM_MELEE[id];
+  let pitch=0,yaw=0,roll=0,ty=0,tz=0,sc=1;
+  if(k==='idle'){
+    const b=Math.sin(t*2.1); ty=.012*b; pitch=.012*Math.sin(t*2.1+.6); roll=.014*Math.sin(t*1.05); yaw=.03*Math.sin(t*.7);
+  } else if(k==='walk'){
+    const ph=p*RM_TAU; ty=.045*Math.abs(Math.sin(ph))-.015; roll=.045*Math.sin(ph); pitch=.09+.02*Math.sin(ph*2); yaw=.07*Math.sin(ph);
+  } else if(k==='attack'){
+    const wind=bell(p,hit*.55,.16)*(p<hit?1:0)+ (p<hit*.55?E_io(cl01(p/(hit*.55))):0)*.0;
+    const pre=p<hit?E_io(cl01(p/hit)):0, strike=bell(p,hit+.04,.1), rec=p>hit?1-E_io(cl01((p-hit)/(1-hit))):0;
+    if(melee){ yaw=-.42*pre*(1-strike)+.5*strike*(1-.0)+.18*rec*(1-strike); pitch=-.1*pre+.24*strike+.06*rec; tz=.2*strike+.08*rec; ty=-.05*strike; roll=.06*strike; }
+    else { yaw=-.22*pre+.18*strike; pitch=-.05*pre+.1*strike-.08*bell(p,hit+.12,.08); tz=-.1*bell(p,hit+.08,.08); ty=-.02*strike; }
+    void wind;
+  } else if(k==='cast'){
+    const n=cfg?cfg.casts.length:4, ult=((rp.slot|0)%n+n)%n===n-1;
+    const crouch=bell(p,.36,.13), rise=bell(p,.58,.12), A=ult?1.5:1;
+    ty=(-.07*crouch+.1*rise)*A; pitch=(.12*crouch-.14*rise)*A; yaw=.25*Math.sin(p*Math.PI)*(ult?1.2:.6); sc=1+(ult?.06:.02)*rise;
+  }
+  if(pitch||yaw||roll||ty||tz||sc!==1) xfGroup(S,m0,[0,0,0],mkRot(pitch,yaw,roll),[0,ty,tz],sc);
+}
+function rmGa(id,pose,t){ const w=CUR_WALK; try{ return GA[id]?gaState(id,pose,t):null; } finally { CUR_WALK=w; } }
+
+/* ---------------- ГОЛЛИ — ледяной маг ---------------- */
+function rmGolly(S,d,t,pose,ga){
+  const sk=rmSkin(d), gold=sk==='gollyGold';
+  const ICE='#d9f7ff', ICE2='#9fe8ff', DEEP='#174d78', FROST='#bfefff';
+  /* ледяные наплечники-кристаллы и нагрудник */
+  for(const s of [-1,1]){
+    S.ell([s*.56,1.68,0],[.26,.16,.26],FROST,{rings:6,seg:10,shine:.95});
+    for(let i=0;i<4;i++){ const a=(i-1.5)*.38; S.cone([s*(.5+.04*i),1.74,Math.sin(a)*.18],[s*(.78+.06*i),1.98+.05*(i%2),Math.sin(a)*.3],.06,i%2?ICE:ICE2,{seg:5,shine:.95,glow:i%2}); }
+  }
+  for(let i=0;i<5;i++){ const y=1.25+i*.1, w=.36-.03*Math.abs(i-2); S.box([0,y,.36],[w,.07,.05],i%2?FROST:ICE2,{shine:.95,rot:[.2,0,0]}); }
+  rmGem(S,[0,1.6,.42],.07,ICE2);
+  /* сосульки на бороде и ледяное дыхание */
+  /* меховая оторочка — подол и воротник */
+  rmFur(S,[0,.12,0],.64,22,.09,'#f4fbff',.03); rmFur(S,[0,1.72,0],.36,14,.1,'#f4fbff',.02);
+  /* ледяная сфера в левой руке и центральный кристалл короны */
+  if(ga){ const o=add(ga.L,[0,.22+.04*Math.sin(t*2),.05]); S.ell(o,[.17,.17,.17],ICE2,{glow:1,rings:6,seg:10,shine:.9}); S.ring(o,.25,.012,'#ffffff',{glow:1,axis:'x',n:14,phase:t*3}); rmFlake(S,o,.12,'#ffffff',t*2); }
+  S.ell([0,2.55,.14],[.07,.13,.05],ICE2,{glow:1,rings:5,seg:8,shine:.95});
+  for(let i=0;i<3;i++){ const ph=rmFr(t*.6+i/3), p=[.05*Math.sin(t+i),1.88+ph*.15,.38+ph*.55]; rmPuff(S,p,.05+.09*ph,'#e8fbff'); }
+  /* ледяной нимб за головой */
+  const hr=[0,2.15,-.32];
+  S.ring(hr,.5,.022,ICE2,{glow:1,axis:'z',n:22,phase:t*.6});
+  for(let i=0;i<10;i++){ const a=t*.35+i/10*RM_TAU; S.cone(add(hr,[Math.cos(a)*.5,Math.sin(a)*.5,0]),add(hr,[Math.cos(a)*.72,Math.sin(a)*.72,-.02]),.035,i%2?ICE:FROST,{seg:4,glow:1}); }
+  /* плащ из инея с кристаллами по краю */
+  cape(S,DEEP,FROST,1.05,1.85,.25,-.42,6);
+  for(let i=0;i<6;i++){ const x=(i-2.5)*.17; S.cone([x,.3,-.5-Math.abs(i-2.5)*.03],[x*1.05,.02,-.55],.05,ICE,{seg:4,glow:1}); }
+  /* парящие снежинки и ледяная позёмка */
+  for(let i=0;i<5;i++){ const a=t*.5+i*1.2566, r=1.05+.08*Math.sin(t*1.3+i); rmFlake(S,[Math.cos(a)*r,.9+i*.32+Math.sin(t*1.7+i)*.1,Math.sin(a)*r],.11,i%2?ICE:'#ffffff',t*1.5+i); }
+  for(let i=0;i<10;i++){ const ph=rmFr(t*.25+i/10), a=i*2.4+t*.4, rr=.5+.5*ph; S.box([Math.cos(a)*rr,.05+ph*.35,Math.sin(a)*rr],[.04,.04,.04],ICE,{glow:1,rot:[ph*6,a,0]}); }
+  /* посох: ледяной ореол вокруг навершия при касте */
+  if(ga&&ga.kind!=='idle'&&ga.fx>.3){ const h=ga.R, top=add(h,[0,1.1,0]); S.ring(top,.25+.35*ga.fx,.02,ICE2,{glow:1,axis:'y',n:16,phase:t*4}); rmFlake(S,top,.18*ga.fx,'#ffffff',t*5); }
+  if(gold){ /* «Золотой король»: корона с самоцветами, королевская цепь и золотые монеты */
+    S.tube([0,2.28,0],[0,2.4,0],.33,.33,'#ffd34a',{seg:16,shine:.95});
+    for(let i=0;i<8;i++){ const a=i/8*RM_TAU; S.cone([Math.cos(a)*.31,2.38,Math.sin(a)*.31],[Math.cos(a)*.34,2.6+(i%2)*.1,Math.sin(a)*.34],.06,'#ffd34a',{seg:4,shine:.95}); rmGem(S,[Math.cos(a)*.33,2.34,Math.sin(a)*.33],.035,i%2?'#ff3a5a':'#3ad6ff'); }
+    for(let i=0;i<7;i++){ const a=-1.2+i*.4; S.ell([Math.sin(a)*.34,1.62-Math.cos(a)*.18,.3+Math.cos(a)*.05],[.045,.045,.02],'#ffd34a',{rings:3,seg:6,shine:.95}); }
+    for(let i=0;i<6;i++){ const a=-t*.9+i*1.047, r=1.2; S.tube([Math.cos(a)*r,1.1+Math.sin(t*2+i)*.2,Math.sin(a)*r],[Math.cos(a)*r,1.13+Math.sin(t*2+i)*.2,Math.sin(a)*r],.08,.08,'#ffd34a',{seg:10,shine:.95}); }
+  }
+}
+
+/* ---------------- ИЛЛЮЗИОНИСТ — фокусник ---------------- */
+function rmIllusionist(S,d,t,pose,ga){
+  const sk=rmSkin(d), prism=sk==='illusionistPrism', arc=sk==='illusionistArcana';
+  const TEAL='#79e4e4', PEARL='#eadbff', GOLD='#ffd568', DARK='#0b3a45';
+  /* поля цилиндра, лента и перо-звезда */
+  S.tube([0,2.24,0],[0,2.27,0],.5,.5,'#11323a',{seg:20,shine:.4});
+  S.tube([0,2.86,0],[0,2.9,0],.29,.29,GOLD,{seg:16,shine:.9});
+  S.cone([.22,2.5,.1],[.42,3.0,-.05],.05,PEARL,{seg:5,shine:.7}); G(S,[.42,3.0,-.05],.05,TEAL);
+  /* плащ с внутренней «звёздной» подкладкой */
+  for(let i=0;i<14;i++){ const x=-.45+((i*37)%14)/14*.9, y=.5+((i*53)%14)/14*1.35; G(S,[x,y,-.47-Math.abs(x)*.05],.018+.012*Math.sin(t*3+i),i%3?'#ffffff':TEAL,{rings:3,seg:5}); }
+  /* жилет с пуговицами и галстук-бабочка */
+  for(let i=0;i<4;i++) S.ell([0,1.25+i*.12,.42],[.03,.03,.02],GOLD,{rings:3,seg:6,shine:.95});
+  /* веер карт, парящий вокруг */
+  for(let i=0;i<6;i++){ const a=t*.9+i/6*RM_TAU, r=.95+.06*Math.sin(t*2+i), y=1.3+Math.sin(t*1.6+i*1.1)*.25;
+    rmCard(S,[Math.cos(a)*r,y,Math.sin(a)*r],-a+Math.PI/2,Math.sin(t+i)*.4,'#fbfbff',i%2?'#d22a4a':'#151a22'); }
+  /* волшебная палочка в правой руке */
+  if(ga){ const h=ga.R, tip=add(h,[.05,.55,.15]);
+    S.obox(h,tip,.035,.035,'#151a22',{}); S.obox(lerp(h,tip,.82),tip,.04,.04,'#ffffff',{shine:.9});
+    grSpark(S,tip,.16+.2*ga.fx,.6+.4*Math.sin(t*6),'#ffffff'); }
+  /* дымка у ног */
+  /* искры волшебства у ног */
+  for(let i=0;i<10;i++){ const a=t*.6+i*.628, ph=rmFr(t*.4+i/10); grSpark(S,[Math.cos(a)*.75,.1+ph*.5,Math.sin(a)*.75],.1,Math.sin(ph*Math.PI),i%2?'#ffffff':TEAL); }
+  /* высокий воротник-плащ фокусника и длинный плащ с алой подкладкой */
+  for(const s of [-1,1]){ S.obox([s*.18,1.72,-.18],[s*.55,2.45,-.32],.4,.03,'#0b2a32',{hint:[0,0,1]}); S.obox([s*.18,1.74,-.15],[s*.52,2.4,-.28],.33,.02,'#b01a3a',{hint:[0,0,1]}); }
+  rmDrape(S,1.75,.15,1.3,-.42,'#0b2a32','#b01a3a',t,7,.06);
+  if(prism){ /* «Розовый фокусник»: вихрь лепестков роз и розовые сердечки-масти */
+    for(let i=0;i<12;i++){ const ph=rmFr(t*.18+i/12), a=i*2.4+t*.8, r=.5+.6*ph; rmPetal(S,[Math.cos(a)*r,.3+ph*2.4,Math.sin(a)*r],t*2+i,i%2?'#ff7ab8':'#ffc0de',1.2); }
+    for(const s of [-1,1]) S.ell([s*.2,2.6,.27],[.06,.06,.02],'#ff5aa8',{glow:1,rings:4,seg:8});
+  }
+}
+
+/* ---------------- ТРИБУПЕЙНЕР — стрелок с дробовиком ---------------- */
+function rmTribu(S,d,t,pose,ga){
+  const sk=rmSkin(d), frost=sk==='tribuFrost';
+  const LEA='#6b4423', LEA2='#4a3028', BRASS='#ffb36b', METAL='#9a9aa2';
+  /* пончо с бахромой */
+  S.tube([0,1.55,0],[0,1.15,0],.5,.72,'#8a5a2c',{seg:16});
+  for(let i=0;i<18;i++){ const a=i/18*RM_TAU, sw=Math.sin(t*2+i)*.03; S.box([Math.cos(a)*.72,1.06,Math.sin(a)*.72+sw],[.04,.18,.02],i%2?'#c0392b':'#ffd08a',{rot:[0,-a,0]}); }
+  for(let i=0;i<5;i++) S.box([0,1.24+i*.07,.62-i*.04],[.6-i*.06,.03,.02],i%2?'#c0392b':'#2c1b15',{rot:[.35,0,0]});
+  /* длинный плащ-пыльник с разрезом и красный платок на шее */
+  rmDrape(S,1.6,.25,1.15,-.42,'#5a3a22','#3a2414',t,6,.07);
+  S.tube([0,1.72,0],[0,1.8,0],.3,.28,'#c0392b',{seg:14}); S.cone([0,1.74,.22],[.05,1.5,.33],.12,'#c0392b',{seg:4});
+  /* шерифская звезда */
+  const sp=[-.22,1.62,.46];
+  for(let i=0;i<5;i++){ const a=i/5*RM_TAU-Math.PI/2; S.cone(sp,add(sp,[Math.cos(a)*.12,-Math.sin(a)*.12,0]),.04,'#ffd34a',{seg:4,shine:.95}); }
+  S.ell(sp,[.04,.04,.02],'#ffe58a',{glow:1,rings:3,seg:6});
+  /* кобура с револьвером на левом бедре */
+  S.box([-.48,.85,.1],[.12,.3,.16],LEA,{rot:[0,0,.1]}); S.obox([-.5,1.0,.1],[-.5,1.12,.25],.06,.05,'#2a2a30',{shine:.6}); S.ell([-.5,1.0,.12],[.06,.05,.06],'#c8a24a',{rings:3,seg:6,shine:.9});
+  /* шпоры */
+  for(const s of [-1,1]){ const c=[s*.22,.18,-.2], sp2=t*2*s; for(let i=0;i<5;i++){ const a=sp2+i/5*RM_TAU; S.cone(c,add(c,[0,Math.cos(a)*.07,Math.sin(a)*.07-.02]),.015,METAL,{seg:3,shine:.9}); } }
+  /* сигара и дымок */
+  S.obox([.08,1.83,.3],[.2,1.8,.44],.035,.035,'#5a3a22',{}); G(S,[.2,1.8,.45],.025,'#ff7a2a');
+  rmSmoke(S,[.22,1.85,.46],t,6,'#d8d4cc',.6);
+  /* лента и перо на шляпе */
+  S.cone([-.3,2.4,-.05],[-.55,2.85,-.3],.05,'#e8e0c8',{seg:5}); S.cone([-.3,2.4,-.05],[-.5,2.75,-.25],.03,'#c0392b',{seg:4});
+  /* пыль из-под сапог при ходьбе и отдаче */
+  const dust=(pose&&pose.kind==='walk')||(ga&&ga.burst>.1);
+  if(dust) for(let i=0;i<5;i++){ const ph=rmFr(t*1.3+i/5), a=i*1.3; rmPuff(S,[Math.cos(a)*.3,.05+ph*.25,-.3-ph*.3],.06+.1*ph,'#b89a72'); }
+  /* гильзы вылетают при выстреле */
+  if(ga&&ga.kind==='attack'&&ga.p>ga.cfg.hit){ const u=cl01((ga.p-ga.cfg.hit)/.4); for(const s of [0,1]) S.tube(add(ga.R,[.25+.4*u,.25+.5*u-.9*u*u,-.2-s*.15]),add(ga.R,[.25+.4*u,.3+.5*u-.9*u*u,-.2-s*.15]),.025,.025,'#ffcf65',{seg:6,shine:.9}); }
+  if(frost){ /* «Ледяной дробовик»: сосульки на полях шляпы и ледяное дыхание */
+    for(let i=0;i<12;i++){ const a=i/12*RM_TAU; S.cone([Math.cos(a)*.62,2.22,Math.sin(a)*.62],[Math.cos(a)*.62,2.0-(i%3)*.06,Math.sin(a)*.62],.035,'#d9f7ff',{seg:4,glow:1}); }
+    for(let i=0;i<3;i++){ const ph=rmFr(t*.5+i/3); rmPuff(S,[0,1.85+ph*.1,.35+ph*.5],.05+.08*ph,'#e8fbff'); }
+  }
+}
+
+/* ---------------- ОХОТНИК НА МАГОВ ---------------- */
+function rmMageHunter(S,d,t,pose,ga){
+  const VIO='#a980ff', VIO2='#d58cff', DK='#160f33', DK2='#24184d';
+  /* рваные полосы плаща, развевающиеся */
+  for(let i=0;i<7;i++){ const x=(i-3)*.14, sw=Math.sin(t*2.2+i)*.06; S.box([x,.35,-.5-Math.abs(i-3)*.03+sw],[.11,.55,.03],i%2?DK:DK2,{rot:[.15+sw,0,-x*.2]}); S.cone([x,.1,-.52+sw],[x,-.05,-.55+sw],.05,DK,{seg:3}); }
+  /* светящиеся руны-татуировки по мантии */
+  for(let i=0;i<12;i++){ const a=i/12*RM_TAU, k=.5+.5*Math.sin(t*3-i*.7); S.box([Math.sin(a)*.5,.6+.04*Math.sin(i*2),Math.cos(a)*.5],[.04+.04*k,.1,.02],VIO2,{glow:1,rot:[0,a,.6]}); }
+  /* пояс с трофеями — черепа магов */
+  S.tube([0,1.0,0],[0,1.08,0],.5,.5,'#2a1a50',{seg:18,shine:.4});
+  for(let i=0;i<4;i++){ const a=-.9+i*.6, p=[Math.sin(a)*.52,.95,Math.cos(a)*.52]; S.ell(p,[.07,.08,.07],'#e8e1ce',{rings:4,seg:8,shine:.4}); for(const s of [-1,1]) S.ell(add(p,[s*.025,.01,.06]),[.018,.02,.01],VIO2,{glow:1,rings:3,seg:4}); }
+  /* длинные «хвосты» капюшона, развевающиеся за спиной */
+  for(const s of [-1,1]) for(let k=0;k<5;k++){ const y=2.1-k*.32, sw=Math.sin(t*2.4+k*.8+s)*.08*(k+1); S.obox([s*(.12+k*.03),y,-.4-k*.12+sw],[s*(.15+k*.03),y-.34,-.48-k*.12+sw],.16-.02*k,.03,k%2?DK:DK2,{hint:[0,0,1]}); }
+  for(const s of [-1,1]) S.ell([s*.09,1.99,.25],[.07,.03,.02],'#ffffff',{glow:1,rings:3,seg:6});
+  /* антимагический круг за спиной */
+  const c=[0,1.85,-.62];
+  S.ring(c,.75,.025,VIO,{glow:1,axis:'z',n:26,phase:t*.5}); S.ring(c,.55,.016,VIO2,{glow:1,axis:'z',n:20,phase:-t*.8});
+  rmRune(S,c,.65,10,-t*.6,VIO2,'z');
+  for(const s of [-1,1]) S.obox(add(c,[s*.55,0,0]),add(c,[-s*.55,0,0]),.012,.012,VIO,{glow:1});
+  /* «пустотные» искры, стекающие с клинков */
+  if(ga) for(const h of [ga.R,ga.L]) for(let i=0;i<3;i++){ const ph=rmFr(t*.9+i/3); G(S,add(h,[Math.sin(t*3+i)*.08,.3-ph*.5,.2]),.035*(1-ph)+.01,i%2?VIO2:'#ffffff',{rings:3,seg:5}); }
+  /* поглощённая магия: орбы, втягивающиеся к герою */
+  for(let i=0;i<4;i++){ const ph=rmFr(t*.35+i/4), a=i*1.57+t*.3, r=1.4*(1-ph)+.25; G(S,[Math.cos(a)*r,1.2+Math.sin(i)*.3,Math.sin(a)*r],.05*(.4+ph),i%2?'#75d8ff':'#ff8a3a',{rings:3,seg:6}); }
+}
+
+/* ---------------- ЭЛЕКТРИЧЕСКИЙ ГОША ---------------- */
+function rmGosha(S,d,t,pose,ga){
+  const CY='#7feaff', WH='#e8ffff', DK='#174e68', MET='#8a9aa8';
+  /* ранец-тесла с катушками */
+  S.box([0,1.45,-.42],[.5,.62,.26],DK,{shine:.4});
+  S.box([0,1.45,-.56],[.42,.5,.04],MET,{shine:.8});
+  for(const s of [-1,1]){
+    const b=[s*.3,1.75,-.45];
+    S.tube(b,add(b,[0,.9,0]),.07,.05,MET,{seg:10,shine:.8});
+    for(let i=0;i<8;i++) S.tube(add(b,[0,.08+i*.09,0]),add(b,[0,.12+i*.09,0]),.11,.11,'#c87a2a',{seg:10,shine:.9});
+    S.tube(add(b,[0,.86,0]),add(b,[0,.9,0]),.16,.16,MET,{seg:12,shine:.9});
+    S.ell(add(b,[0,1.0,0]),[.13,.13,.13],CY,{glow:1,rings:5,seg:8});
+  }
+  /* дуга между катушками + разряды к голове */
+  const A=[-.3,2.75,-.45], B=[.3,2.75,-.45], sd=Math.floor(t*14);
+  rmBolt(S,A,B,6,sd,WH,.022); rmBolt(S,A,B,5,sd+3,CY,.016);
+  if(Math.sin(t*9)>.2) rmBolt(S,B,[.15,2.35,.05],4,sd+7,CY,.015);
+  if(Math.sin(t*7+1)>.2) rmBolt(S,A,[-.15,2.35,.05],4,sd+11,WH,.015);
+  /* очки-гоглы на лбу */
+  S.tube([-.28,2.18,.12],[.28,2.18,.12],.045,.045,'#2a2a30',{seg:6});
+  for(const s of [-1,1]){ S.tube([s*.12,2.18,.18],[s*.12,2.18,.28],.085,.08,'#3a3a42',{seg:10,shine:.7}); S.ell([s*.12,2.18,.285],[.07,.07,.015],'#ffcf65',{glow:1,rings:4,seg:8}); }
+  /* кабели к перчаткам */
+  if(ga) for(const s of [-1,1]){ const h=s>0?ga.R:ga.L, p0=[s*.25,1.6,-.4], p1=add(lerp(p0,h,.5),[s*.25,-.25,-.1]); S.tube(p0,p1,.03,.03,'#222',{seg:5}); S.tube(p1,h,.03,.03,'#222',{seg:5}); S.ell(h,[.13,.13,.13],MET,{rings:5,seg:8,shine:.85}); }
+  /* искры-статические заряды вокруг тела */
+  for(let i=0;i<6;i++){ const a=t*2.3+i*1.047, r=.75+.1*Math.sin(t*5+i), y=.5+((i*7)%6)*.3; if(Math.sin(t*11+i*2)>0){ const p=[Math.cos(a)*r,y,Math.sin(a)*r]; rmBolt(S,p,add(p,[Math.cos(a+1)*.25,.15,Math.sin(a+1)*.25]),3,i+sd,i%2?CY:WH,.012); } }
+  /* мощные разряды при атаке */
+  if(ga&&ga.burst>.08) for(let i=0;i<4;i++){ const h=i%2?ga.R:ga.L, e=add(h,[Math.cos(i*1.6+t*20)*.6,Math.sin(i*2.1+t*17)*.4,.5+.3*ga.burst]); rmBolt(S,h,e,4,sd+i*5,i%2?WH:CY,.02); }
+}
+
+/* ---------------- РИГИНА — роковая убийца ---------------- */
+function rmRegina(S,d,t,pose,ga){
+  const sk=rmSkin(d), red=sk==='reginaRed', moon=sk==='reginaMoon';
+  const ACC=red?'#ff4058':'#ff9fbd', DK='#2a1520';
+  /* многослойная юбка с волнами */
+  for(let i=0;i<12;i++){ const a=i/12*RM_TAU, w=Math.sin(t*2+i*1.3)*.04; S.box([Math.sin(a)*.56,.55+w,Math.cos(a)*.56],[.24,.32,.03],i%2?DK:(red?'#5b101e':'#6e3048'),{rot:[Math.cos(a)*-.35,a,Math.sin(a)*.35],shine:.45}); }
+  /* бант в волосах и серьги-полумесяцы */
+  for(const s of [-1,1]){ S.ell([s*.12,2.3,-.2],[.12,.07,.04],ACC,{rings:4,seg:8,rot:[0,0,s*.5],shine:.6}); S.ring([s*.3,1.88,.02],.05,.012,'#ffd568',{axis:'z',n:8,shine:.9}); }
+  /* большой бант на спине с длинными лентами */
+  for(const s of [-1,1]){ S.ell([s*.22,1.35,-.4],[.24,.14,.06],ACC,{rings:5,seg:10,rot:[0,0,s*.35],shine:.6}); const sw=Math.sin(t*2+s)*.08; S.obox([s*.06,1.3,-.42],[s*.25,.55,-.55+sw],.1,.02,ACC,{hint:[0,0,1]}); }
+  S.ell([0,1.35,-.42],[.08,.08,.06],'#ffd568',{rings:4,seg:6,shine:.9});
+  /* ножны на бёдрах */
+  for(const s of [-1,1]) S.obox([s*.42,1.0,.05],[s*.5,.55,-.1],.07,.05,'#1a0d14',{shine:.5});
+  /* шлейф клинков: розовые дуги во время удара */
+  if(ga&&ga.kind!=='idle'&&ga.trail.length) ga.trail.forEach((tp,i)=>{ if(i%2) return; for(const h of [tp.R,tp.L]) S.box(add(h,[0,.45,.2]),[.18-i*.02,.025,.025],i<2?'#ffffff':ACC,{glow:1,rot:[0,0,t*3+i]}); });
+  /* вихрь лепестков */
+  const PC=red?['#c81030','#ff4058']:(moon?['#c8c0ff','#ffffff']:['#ff7ab8','#ffc0de']);
+  for(let i=0;i<9;i++){ const ph=rmFr(t*.22+i/9), a=i*2.4+t*.9, r=.55+.45*ph; rmPetal(S,[Math.cos(a)*r,.25+ph*2.2,Math.sin(a)*r],t*2.5+i,PC[i%2],1); }
+  if(moon){ /* «Лунная жрица»: серп луны над головой и звёздная пыль */
+    const c=[0,2.75+Math.sin(t*1.5)*.05,-.1];
+    for(let i=0;i<9;i++){ const a=-1.2+i*.3, a2=a+.3; S.obox(add(c,[Math.cos(a)*.32,Math.sin(a)*.32,0]),add(c,[Math.cos(a2)*.32,Math.sin(a2)*.32,0]),.08-.04*Math.abs(i-4)/4,.03,'#f0f0ff',{glow:1,hint:[0,0,1]}); }
+    for(let i=0;i<6;i++){ const a=t*.6+i*1.047; grSpark(S,[Math.cos(a)*1.0,1.2+Math.sin(t+i)*.4,Math.sin(a)*1.0],.14,.5+.5*Math.sin(t*3+i),'#ffffff'); }
+  }
+  if(red){ /* «Красная Ригина»: кровавая роза на груди и алый шлейф */
+    const r=[.18,1.6,.36]; for(let i=0;i<6;i++){ const a=i/6*RM_TAU; S.ell(add(r,[Math.cos(a)*.04,Math.sin(a)*.04,0]),[.05,.05,.02],'#c81030',{rings:3,seg:6,rot:[0,0,a]}); } G(S,r,.03,'#ff4058');
+  }
+}
+
+/* ---------------- ВАСПАССИР — гоблин-шаман ---------------- */
+function rmVaspassir(S,d,t,pose,ga){
+  const sk=rmSkin(d), arc=sk.indexOf('vaspassirArcana')===0;
+  if(arc) return;                                         /* у арканы свой облик и копии — не трогаем */
+  const CR='#8dff5a', GL='#c9ffa0', BRN='#5a4426', BN='#e8e1ce';
+  /* ожерелье из клыков и бусин */
+  for(let i=0;i<9;i++){ const a=-1.1+i*.275, p=[Math.sin(a)*.3,1.66-Math.cos(a)*.12,.18+Math.cos(a)*.08]; if(i%2) S.cone(p,add(p,[0,-.12,.03]),.025,BN,{seg:4,shine:.6}); else S.ell(p,[.035,.035,.035],i%4?'#c0392b':CR,{rings:3,seg:6,glow:i%4?0:1}); }
+  /* мешочек с зельями и свиток */
+  S.ell([-.32,.95,-.15],[.13,.16,.12],BRN,{rings:5,seg:8});
+  for(let i=0;i<3;i++){ const p=[-.38+i*.08,1.12,-.14]; S.tube(p,add(p,[0,.12,0]),.035,.03,'#bfe8ff',{seg:6,shine:.9}); S.ell(add(p,[0,.03,0]),[.03,.035,.03],['#8dff5a','#ff5aa8','#5ad6ff'][i],{glow:1,rings:3,seg:6}); }
+  /* плащ из листьев и пернатые наплечники */
+  for(let r=0;r<4;r++) for(let i=0;i<6;i++){ const x=(i-2.5)*.14, y=1.55-r*.28, sw=Math.sin(t*2+i+r)*.03; S.ell([x,y,-.3-r*.03+sw],[.1,.16,.02],r%2?'#3f7a2a':'#6fbf4a',{rings:3,seg:6,rot:[.2,0,x*.6],shine:.3}); }
+  for(const s of [-1,1]) for(let k=0;k<4;k++) S.cone([s*.42,1.62,-.05+k*.05],[s*(.62+k*.06),1.75+k*.08,-.1+k*.08],.05,k%2?'#c0392b':'#ffd34a',{seg:4});
+  /* перья в волосах-макушке */
+  for(let i=0;i<3;i++) S.cone([-.05+i*.05,2.2,-.1],[-.15+i*.12,2.65+(i%2)*.1,-.35],.035,i%2?'#c0392b':'#ffd34a',{seg:4});
+  /* кристалл посоха: орбита из осколков и пульсирующее сияние */
+  if(ga){ const top=add(ga.R,[0,1.43,0]);
+    for(let i=0;i<5;i++){ const a=t*2+i*1.2566; S.ell(add(top,[Math.cos(a)*.28,Math.sin(t*3+i)*.1,Math.sin(a)*.28]),[.04,.07,.04],CR,{glow:1,rings:3,seg:5,shine:.9}); }
+    S.ring(top,.22+.04*Math.sin(t*4),.012,GL,{glow:1,axis:'y',n:14,phase:t*3}); }
+  /* болотные светлячки */
+  for(let i=0;i<6;i++){ const a=t*.7+i*1.047, r=.9+.2*Math.sin(t*1.3+i); G(S,[Math.cos(a)*r,.4+((i*3)%6)*.25+Math.sin(t*2+i)*.1,Math.sin(a)*r],.035+.015*Math.sin(t*6+i),GL,{rings:3,seg:5}); }
+}
+
+/* ---------------- ПСИХ — чумной доктор ---------------- */
+function rmPsih(S,d,t,pose,ga){
+  const sk=rmSkin(d), arc=sk==='psihArcana', tox=sk==='psihToxic', frost=sk==='psihFrost', blood=sk==='psihBlood';
+  const FLUID=tox?'#8dff3a':frost?'#9fe8ff':blood?'#d4122e':(d.color2||'#b6ff3a');
+  /* шприцы-ампулы на перевязи */
+  for(let i=0;i<5;i++){ const y=1.75-i*.13, x=-.25+i*.12; S.tube([x,y,.36],[x+.04,y-.12,.38],.03,.03,'#e8eef8',{seg:6,shine:.95}); S.tube([x+.005,y-.02,.37],[x+.035,y-.1,.39],.022,.022,FLUID,{seg:6,glow:1}); S.cone([x+.04,y-.12,.38],[x+.05,y-.2,.39],.006,'#c8d0d8',{seg:3}); }
+  S.obox([-.35,1.85,.34],[.35,1.15,.4],.06,.03,'#2a1c14',{});
+  /* фонарь на поясе с живым огнём */
+  const L=[.48,.9,.22]; S.box(L,[.2,.26,.2],'#2a2a30',{shine:.6}); S.ell(L,[.09,.11,.09],arc?'#bfe8ff':FLUID,{glow:1,rings:4,seg:6}); S.tube(add(L,[0,.09,0]),add(L,[0,.16,0]),.03,.03,'#2a2a30',{seg:6});
+  G(S,add(L,[0,.02+.02*Math.sin(t*9),0]),.04+.01*Math.sin(t*13),'#fff2a0');
+  /* дым из «клюва» */
+  rmSmoke(S,[0,1.95,.62],t,5,arc?'#bfe8ff':'#9a9e96',.4);
+  /* ворон, кружащий над головой */
+  { /* ворон сидит на плече, иногда хлопает крыльями */
+    const c=[-.55,1.98+Math.max(0,Math.sin(t*1.3))*.05,-.02], dir=Math.PI/2+Math.sin(t*.8)*.4, flap=Math.max(0,Math.sin(t*1.3))*Math.sin(t*14)*.8;
+    S.ell(c,[.11,.1,.2],'#0c0e13',{rings:5,seg:9,rot:[0,dir,0],shine:.5});
+    S.ell(add(c,[Math.cos(dir+Math.PI/2)*.16,.08,-Math.sin(dir+Math.PI/2)*.16]),[.07,.07,.07],'#0c0e13',{rings:4,seg:7,shine:.5});
+    G(S,add(c,[Math.cos(dir+Math.PI/2)*.2,.1,-Math.sin(dir+Math.PI/2)*.2+.04]),.018,FLUID,{rings:3,seg:4});
+    S.cone(add(c,[Math.cos(dir+Math.PI/2)*.2,.07,-Math.sin(dir+Math.PI/2)*.2]),add(c,[Math.cos(dir+Math.PI/2)*.32,.05,-Math.sin(dir+Math.PI/2)*.32]),.03,'#d6aa4c',{seg:4});
+    S.cone(add(c,[-Math.cos(dir+Math.PI/2)*.14,0,Math.sin(dir+Math.PI/2)*.14]),add(c,[-Math.cos(dir+Math.PI/2)*.32,-.06,Math.sin(dir+Math.PI/2)*.32]),.07,'#171a22',{seg:4});
+    S.cone(add(c,[Math.cos(dir+Math.PI/2)*.13,.02,-Math.sin(dir+Math.PI/2)*.13]),add(c,[Math.cos(dir+Math.PI/2)*.22,.0,-Math.sin(dir+Math.PI/2)*.22]),.025,'#d6aa4c',{seg:4});
+    for(const s of [-1,1]) S.box(add(c,[Math.cos(dir)*.17*s,.05+flap*.08,-Math.sin(dir)*.17*s]),[.3,.02,.14],'#171a22',{rot:[0,dir,s*(.2+flap)]}); }
+  /* скин-тематика */
+  if(tox) for(let i=0;i<8;i++){ const ph=rmFr(t*.3+i/8), a=i*2.4; S.ell([Math.cos(a)*(.45+ph*.3),.1+ph*2.2,Math.sin(a)*(.45+ph*.3)],[.04+.04*ph,.04+.04*ph,.04+.04*ph],'#8dff3a',{glow:1,rings:3,seg:6,shine:.9}); }
+  if(frost){ for(let i=0;i<6;i++){ const a=t*.5+i*1.047; rmFlake(S,[Math.cos(a)*1.0,.8+i*.25,Math.sin(a)*1.0],.09,'#d9f7ff',t+i); } for(let i=0;i<8;i++){ const a=i/8*RM_TAU; S.cone([Math.cos(a)*.44,.62,Math.sin(a)*.44],[Math.cos(a)*.47,.4,Math.sin(a)*.47],.03,'#d9f7ff',{seg:4,glow:1}); } }
+  if(blood){ for(let i=0;i<6;i++){ const ph=rmFr(t*.6+i/6), x=-.3+i*.12; S.ell([x,1.3-ph*1.2,.42],[.025,.04+.02*ph,.025],'#b0081e',{rings:3,seg:5,shine:.8}); } floorFx(S,()=>{ for(let i=0;i<5;i++){ const a=i*1.3; S.ell([Math.cos(a)*.6,.01,Math.sin(a)*.5],[.18,.005,.12],'#6a0410',{rings:2,seg:8,shine:.8}); } }); }
+}
+
+/* ---------------- МЭРИН — крёстный отец ---------------- */
+function rmMarin(S,d,t,pose,ga){
+  const sk=rmSkin(d), white=sk==='marinWhite';
+  const GOLD='#f0c94f', ROSE=white?'#ffffff':'#c21f33';
+  /* пальто, накинутое на плечи, — развевается сзади */
+  rmDrape(S,1.78,.35,1.2,-.36,white?'#e8e4d8':'#2a2f3e',white?'#c8a24a':'#4a1018',t,7,.05);
+  for(const s of [-1,1]) S.ell([s*.48,1.74,-.05],[.2,.13,.22],white?'#e8e4d8':'#2a2f3e',{rings:5,seg:9});
+  S.tube([0,1.74,-.08],[0,1.8,-.08],.42,.4,white?'#f4f0e4':'#3a3f50',{seg:14});
+  /* роза в петлице */
+  const r=[-.22,1.6,.4]; for(let i=0;i<7;i++){ const a=i/7*RM_TAU; S.ell(add(r,[Math.cos(a)*.035,Math.sin(a)*.035,0]),[.04,.04,.02],ROSE,{rings:3,seg:6,rot:[0,0,a],shine:.5}); } S.ell(r,[.03,.03,.03],white?'#f0f0f0':'#8a0e1e',{rings:3,seg:6}); S.cone(add(r,[0,-.03,0]),add(r,[.03,-.16,0]),.01,'#2a6a2a',{seg:3});
+  /* золотая цепочка часов и перстни */
+  for(let i=0;i<8;i++){ const a=i/7, p=[.05+a*.25,1.12+Math.sin(a*Math.PI)*-.06,.39]; S.ell(p,[.018,.018,.018],GOLD,{rings:3,seg:5,shine:.95}); }
+  S.tube([.3,1.1,.38],[.3,1.1,.41],.045,.045,GOLD,{seg:10,shine:.95});
+  /* платок в кармане */
+  S.box([.22,1.56,.4],[.1,.05,.02],white?'#c21f33':'#ffffff',{rot:[0,0,.3]});
+  /* сигара: дым и тлеющий кончик */
+  rmSmoke(S,[.2,1.9,.46],t,6,'#cfcac0',.55);
+  /* деньги разлетаются при ульте и золотые искры при выстреле */
+  if(pose&&pose.kind==='cast') for(let i=0;i<8;i++){ const ph=rmFr((pose.p||0)*1.5+i/8), a=i*2.4; S.box([Math.cos(a)*(.4+ph),.6+ph*2,Math.sin(a)*(.4+ph)],[.16,.08,.005],'#6ab04a',{rot:[ph*7,a,ph*4],shine:.3}); }
+  if(white){ /* «Белый крёстный»: золотые запонки и белые голуби */
+    for(let i=0;i<2;i++){ const a=t*.9+i*Math.PI, c=[Math.cos(a)*1.0,2.4+Math.sin(t*2+i)*.15,Math.sin(a)*1.0], fl=Math.sin(t*11+i)*.6;
+      S.ell(c,[.07,.06,.13],'#fbfbf6',{rings:4,seg:7,rot:[0,-a,0]}); for(const s of [-1,1]) S.box(add(c,[Math.cos(-a)*.13*s,.03+fl*.05,-Math.sin(-a)*.13*s]),[.22,.015,.09],'#ffffff',{rot:[0,-a,s*fl]}); }
+  }
+}
+
+/* ---------------- ГРИША — архимаг стихий ---------------- */
+function rmGrisha(S,d,t,pose,ga){
+  const sk=rmSkin(d), emer=sk==='grishaEmerald', arc=sk==='grishaArcana';
+  const GOLD='#ffcf65', CS=arc?['#d4122e','#ff3d6e','#ff9a1f']:(emer?['#5cf0a0','#8dffc4','#ffcf65']:['#75d8ff','#e58bff','#ffcf65']);
+  /* золотые звёзды, вышитые по мантии */
+  for(let i=0;i<14;i++){ const a=i/14*RM_TAU+.2, y=.35+((i*5)%14)/14*1.0, r=.62-.14*(y/1.55); const p=[Math.sin(a)*r,y,Math.cos(a)*r];
+    for(let k=0;k<4;k++){ const b=k*Math.PI/2+.3; S.cone(p,add(p,[Math.cos(b)*.05*Math.cos(a),Math.sin(b)*.05,-Math.cos(b)*.05*Math.sin(a)]),.012,GOLD,{seg:3,shine:.9}); } }
+  /* парящая книга заклинаний у левого бедра — страницы листаются */
+  { const c=[-.85,1.15+Math.sin(t*1.6)*.08,.25], o=Math.sin(t*.9)*.15+.55;
+    for(const s of [-1,1]) S.box(add(c,[s*.12*Math.cos(o),.0,0]),[.24,.03,.3],'#5a2a1a',{rot:[0,0,s*o],shine:.4});
+    for(const s of [-1,1]) S.box(add(c,[s*.11*Math.cos(o),.03,0]),[.21,.015,.27],'#f4ecd8',{rot:[0,0,s*o]});
+    const fl=rmFr(t*.5); S.box(add(c,[.11*Math.cos(Math.PI*fl),.05+Math.sin(Math.PI*fl)*.1,0]),[.2,.008,.26],'#fff8e8',{rot:[0,0,-Math.PI*fl+o]});
+    for(let i=0;i<4;i++){ const ph=rmFr(t*.6+i/4); G(S,add(c,[Math.sin(i*2+t)*.1,.08+ph*.5,0]),.03*(1-ph)+.01,CS[i%3],{rings:3,seg:5}); }
+    if(emer) for(let i=0;i<3;i++){ const a=t+i*2.1; rmPetal(S,add(c,[Math.cos(a)*.3,.2,Math.sin(a)*.3]),a,'#3ad07a',1.3); } }
+  /* длинная борода с золотыми кольцами */
+  S.cone([0,1.72,.3],[0,1.15,.36],.1,'#d8d2e8',{seg:8});
+  for(const y of [1.52,1.35]) S.tube([0,y,.32],[0,y-.04,.33],.06,.055,GOLD,{seg:8,shine:.95});
+  /* стихийные искры, кружащие спиралью */
+  for(let i=0;i<9;i++){ const ph=rmFr(t*.25+i/9), a=ph*RM_TAU*2+i, r=.75+.15*Math.sin(i); S.box([Math.cos(a)*r,.2+ph*2.6,Math.sin(a)*r],[.035,.035,.035],CS[i%3],{glow:1,rot:[ph*9,a,0]}); }
+  if(emer){ /* «Изумрудный чародей»: вьющиеся по мантии лозы и самоцветы */
+    for(let k=0;k<2;k++) for(let i=0;i<10;i++){ const u=i/10, a=u*RM_TAU*1.3+k*Math.PI+t*.1, r=.62-.18*u; const p0=[Math.sin(a)*r,.12+u*1.45,Math.cos(a)*r], a1=a+.4, r1=.62-.18*(u+.1); const p1=[Math.sin(a1)*r1,.12+(u+.1)*1.45,Math.cos(a1)*r1];
+      S.obox(p0,p1,.025,.025,'#2a8a4a',{}); if(i%3===0) rmPetal(S,p0,a,'#3ad07a',1.1); }
+    for(let i=0;i<3;i++){ const a=t*.8+i*2.09; rmGem(S,[Math.cos(a)*.55,2.5+Math.sin(t*2+i)*.08,Math.sin(a)*.55-.1],.05,'#5cf0a0'); }
+  }
+}
+
+const RM_FN={golly:rmGolly,illusionist:rmIllusionist,tribupainer:rmTribu,mageHunter:rmMageHunter,electricGosha:rmGosha,regina:rmRegina,vaspassir:rmVaspassir,psih:rmPsih,marin:rmMarin,grisha:rmGrisha};
+for(const id of RM_IDS){
+  const orig=MODELS[id]; if(!orig) continue;
+  MODELS[id]=function(S,d,t,pose){
+    if(RM_BASE) return orig.apply(this,arguments);
+    const m0=S.faces.length;
+    const r=orig.apply(this,arguments);
+    try{
+      const sc0=S.sc;
+      const ga=rmGa(id,pose,t||0);
+      RM_FN[id](S,d,t||0,pose,ga);
+      S.sc=sc0;
+      rmBody(S,m0,id,d,pose,t||0);
+    }catch(e){ if(typeof console!=='undefined') console.warn('remaster',id,e&&e.message); }
+    return r;
+  };
+  /* больше кадров удара в предпросчёте: 0.15 … 0.85 */
+  if(ANIM[id]){ const have=new Set(ANIM[id].map(a=>a.kind+(a.slot|0)+a.p)); for(const p of [.15,.4,.6,.7,.85]) if(!have.has('attack0'+p)) ANIM[id].push({kind:'attack',p}); }
+}
+
 const API={ver:'0.9.5 Slark',draw,models:MODELS,monsterIds:MON_IDS,render,battleSprite,stand,resetBudget,prewarm,has,hasAnim:id=>!!ANIM[id],_meta:meta,_pitch:BATTLE_PITCH,_fdt:FR_DT};
 (typeof window!=='undefined'?window:globalThis).Hero3D=API;
 if(typeof module!=='undefined') module.exports=API;

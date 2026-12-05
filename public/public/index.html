@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="./premium.css?v=0.10.0">
 <link rel="stylesheet" href="./quests.css?v=0.10.3">
 <link rel="stylesheet" href="./profile.css?v=0.10.3.9">
+<link rel="stylesheet" href="./ui-polish.css?v=0.10.6">
 </head>
 <body>
 <div id="boot-loader" aria-live="polite" aria-label="Загрузка игры">
@@ -200,11 +201,13 @@
     <div class="acc-error" id="acc-error" role="alert"></div>
   </div>
 </section>
-<script src="/socket.io/socket.io.js"></script>
-<script src="./hero3d.js?v=0.10.4"></script>
-<script src="./js/data/hero-guides.js?v=0.10.0"></script>
-<script src="./js/data/changelog.js?v=0.10.5.3"></script>
-<script src="./js/data/ui-content.js?v=0.10.0"></script>
+<script src="./js/core/net-config.js?v=0.10.8"></script>
+<script src="./js/core/shadow-guard.js?v=0.10.8.2"></script>
+<script src="./js/core/engine.js?v=0.10.8"></script>
+<script src="./hero3d.js?v=0.10.9"></script>
+<script src="./js/data/hero-guides.js?v=0.10.6.9"></script>
+<script src="./js/data/changelog.js?v=0.10.9"></script>
+<script src="./js/data/ui-content.js?v=0.10.6"></script>
 <script src="./js/data/graphics-settings.js?v=0.10.0"></script>
 <script src="./js/render/map-textures.js?v=0.9.8.2"></script>
 <script src="./js/render/rune-visuals.js?v=0.9.8.3"></script>
@@ -215,13 +218,13 @@
 <script src="./js/ui/leaderboard-ui.js?v=0.10.0"></script>
 <script src="./js/ui/account-modal.js?v=0.10.0"></script>
 <script src="./js/ui/store-ui.js?v=0.10.0"></script>
-<script src="./skill-icons.js?v=0.10.3"></script>
-<script src="./game.js?v=0.10.4"></script>
+<script src="./skill-icons.js?v=0.10.6.9"></script>
+<script src="./game.js?v=0.10.8.2"></script>
 <script src="./demon3d.js?v=0.10.0"></script>
 <script src="./update973.js?v=0.9.8.1"></script>
 <script src="./update974.js?v=0.10.1.5"></script>
 <script src="./update979.js?v=0.10.0"></script>
-<script src="./update9791.js?v=0.10.0"></script>
+<script src="./update9791.js?v=0.10.6"></script>
 <script src="./update9901.js?v=0.10.1.5"></script>
 <script src="./update9902.js?v=0.10.0"></script>
 <script src="./update9904.js?v=0.10.0"></script>
@@ -230,10 +233,10 @@
 <script src="./update0100.js?v=0.10.3.9"></script>
 <script src="./update0100b.js?v=0.10.3.9"></script>
 <script src="./update0100c.js?v=0.10.0e"></script>
-<script src="./update0100d.js?v=0.10.0d"></script>
+<script src="./update0100d.js?v=0.10.7.0"></script>
 <script src="./update0100e.js?v=0.10.0e"></script>
 <script src="./update0100f.js?v=0.10.0f"></script>
-<script src="./update01005.js?v=0.10.0.5"></script>
+<script src="./update01005.js?v=0.10.8.1"></script>
 <script src="./update01007.js?v=0.10.0.7"></script>
 <script src="./update0101.js?v=0.10.1"></script>
 <script src="./update01015.js?v=0.10.1.5"></script>
@@ -250,7 +253,19 @@
 <script src="./update0105.js?v=0.10.5"></script>
 <script src="./update01051.js?v=0.10.5.1"></script>
 <script src="./update01052.js?v=0.10.5.2"></script>
-<script src="./update01053.js?v=0.10.5.3"></script>
+<script src="./update01053.js?v=0.10.8"></script>
+<script src="./update01054.js?v=0.10.5.4"></script>
+<script src="./update01055.js?v=0.10.5.5"></script>
+<script src="./update01062.js?v=0.10.6.2"></script>
+<script src="./update01063.js?v=0.10.6.3"></script>
+<script src="./update01064.js?v=0.10.6.8"></script>
+<script src="./update01068.js?v=0.10.6.8"></script>
+<script src="./update01069.js?v=0.10.6.9"></script>
+<script src="./js/data/balance-0108.js?v=0.10.8"></script>
+<script src="./js/render/barracks-model.js?v=0.10.8.2"></script>
+<script src="./js/render/visual-boost.js?v=0.10.9"></script>
+<script src="./js/render/menu-demon-async.js?v=0.10.8.1"></script>
+<script src="./js/core/perf-late.js?v=0.10.8.2"></script>
 <script>
 (() => {
   const picker = document.getElementById('mode-picker');
@@ -268,7 +283,7 @@
   document.addEventListener('keydown', event => { if(event.key === 'Escape' && !leaderboardModal.hidden) window.closeLeaderboard(); });
   const onlineProfileName = document.getElementById('online-profile-name');
   const onlineProfileStats = document.getElementById('online-profile-stats');
-  let socket = typeof io === 'function' ? io() : null;
+  let socket = window.dsSocket ? window.dsSocket() : (typeof io === 'function' ? io() : null);
   let room = null;
   let started = false;
   let joinRequested = false;
@@ -370,7 +385,7 @@
     }
     if(!socket){
       if(typeof io !== 'function'){ status.textContent = 'Онлайн-сервер недоступен'; return; }
-      socket = io(); bindSocket(socket);
+      socket = window.dsSocket ? window.dsSocket() : io(); bindSocket(socket);
     }
     if(room || joinRequested) return;
     joinRequested = true; pendingCreate = !!create;

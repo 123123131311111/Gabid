@@ -41,7 +41,14 @@ let perfNoticeText = '', perfNoticeUntil = 0, perfLastCheck = 0, perfFrameCount 
 function perfLite(){ return perfLevel >= 3; }
 let appliedRenderScale = 1;
 /* в меню разрешение полное (текст читаем), мыло включается только в матче */
-function perfRenderScale(){ return (perfLevel >= 3 && gameState !== 'menu') ? 0.5 : 1; }
+const DRS = {k:1, min:0.75, good:0};   /* 0.10.8.2: не ниже 75% — дальше картинка заметно «мылится» */   /* динамическое разрешение, см. perfSample */
+function perfRenderScale(){
+  const base = Engine.Display.scale(perfLevel, gameState !== 'menu');
+  if(gameState === 'menu' || perfLevel >= 3 || DRS.k >= 1) return base;
+  return Math.max(0.5, Math.round(base * DRS.k * 20) / 20);
+}
+/* Ultra: bloom включается только на «Высокой» с максимальным свечением; при <40 FPS perfSample сам понизит тир */
+function bloomActive(){ return perfLevel === 0 && GFX.glow === 2 && gameState !== 'menu'; }
 function setPerfLevel(level, silent, opts_keepGfx){
   const prevScale = perfRenderScale();
   perfLevel = clamp(level, 0, 3);
@@ -51,7 +58,7 @@ function setPerfLevel(level, silent, opts_keepGfx){
   try { localStorage.setItem('dota-sens-perf', String(perfLevel)); } catch(err) {}
   terrainFrameValid = false;
   if(document.body) document.body.classList.toggle('perf-low', perfLevel >= 1);
-  if(perfLevel < 3){ particles.length = Math.min(particles.length, particleCap()); grassBends.length = 0; }
+  if(perfLevel < 3){ while(particles.length > particleCap()){ const q = particles.pop(); if(q._pooled) PARTICLE_POOL.release(q); } grassBends.length = 0; }
   if(prevScale !== perfRenderScale()){ try { resize(); } catch(err) {} }
   if(!silent){
     perfNoticeText = 'Графика: ' + PERF_NAMES[perfLevel] + (perfLevel > 0 ? ' — для плавности. F8 — сменить (или в Настройках)' : '');
@@ -61,6 +68,11 @@ function setPerfLevel(level, silent, opts_keepGfx){
 function terrainRefreshEvery(){ return perfLevel === 0 ? 3 : (perfLevel === 1 ? 4 : (perfLevel === 2 ? 6 : 12)); }
 function particleCap(){ return perfLevel >= 3 ? 70 : Math.round(900 * GFX_PARTICLE_MUL[GFX.particles]); }
 function fxCap(){ return perfLevel === 0 ? 220 : (perfLevel === 1 ? 150 : (perfLevel === 2 ? 90 : 28)); }
+/* 0.10.8: адаптивное качество.
+   1) Сначала плавно снижаем внутреннее разрешение (динамическое разрешение 100% → 60%, без «пикселей» —
+      на телефонах с плотным экраном это почти незаметно), эффекты при этом остаются.
+   2) Если не помогло — понижаем тир графики, вплоть до «Супер низкой».
+   3) Когда запас FPS появляется — разрешение возвращается обратно. */
 function perfSample(now){
   if(gameState !== 'playing' || gameTime < 4 || matchIntroStart >= 0){ perfLastCheck = 0; perfFrameCount = 0; return; }
   if(!perfLastCheck){ perfLastCheck = now; perfFrameCount = 0; return; }
@@ -70,11 +82,353 @@ function perfSample(now){
   const fps = perfFrameCount * 1000 / span;
   perfFrameCount = 0; perfLastCheck = now;
   if(span > 6000) return;                       /* вкладка была в фоне — замер недостоверен */
-  if(fps < 40 && perfLevel < 2) setPerfLevel(perfLevel + 1);
+  const hz = Math.max(30, Math.min(FPSCAP.limit || 1e9, FPSCAP.hz || 60));
+  const target = FPSCAP.limit === 30 ? 28 : (hz >= 100 ? 58 : 50);   /* 0.10.8.2: держим ≥60 (на 60 Гц мониторе — ≥50) */
+  if(fps < target){
+    DRS.good = 0;
+    if(fps < target*0.5 && perfLevel < 3){ setPerfLevel(perfLevel + 1); DRS.k = perfLevel >= 3 ? 1 : 0.8; }   /* сильные лаги — сразу ступенька вниз */
+    else if(perfLevel < 3 && DRS.k > DRS.min + 0.001){ DRS.k = Math.max(DRS.min, +(DRS.k - (fps < target*0.6 ? 0.2 : 0.1)).toFixed(2)); }
+    else if(perfLevel < 2){ setPerfLevel(perfLevel + 1); DRS.k = 0.85; }
+    else if(perfLevel === 2 && fps < target*0.6){ setPerfLevel(3); DRS.k = 1; }
+  } else {
+    const ceil = hz * 0.9;
+    if(fps >= ceil && DRS.k < 1 && ++DRS.good >= 2){ DRS.k = Math.min(1, +(DRS.k + 0.1).toFixed(2)); DRS.good = 0; }
+  }
 }
 window.addEventListener('keydown', e => {
-  if(e.key === 'F8'){ e.preventDefault(); setPerfLevel((perfLevel + 1) % 4); }
+  if(e.key === 'F8'){ e.preventDefault(); DRS.k = 1; setPerfLevel((perfLevel + 1) % 4); }
 });
+
+/* ===== ЛИМИТ FPS (0.10.7.0) =====
+   На мониторах 120/144/240 Гц игра раньше рисовала кадр на каждый vsync — лишняя нагрузка при той же картинке.
+   Пропускаем «лишние» rAF-кадры ДО Engine.Clock.tick: dt при этом считается по реальному времени, поэтому
+   игровое время, физика и подшаги (Clock.steps) не меняются. Сетевая синхронизация идёт через setInterval и не затронута.
+   Сменить: Shift+F9 (60 → 30 → без лимита), значение хранится в localStorage 'dota-sens-fpscap'. */
+/* 0.10.8.2: по умолчанию лимита нет — игра идёт с частотой монитора (120/144 Гц и выше), раньше был жёсткий потолок 60.
+   Выбор в «Расширенной графике» → «ЛИМИТ FPS» (или Shift+F9). Старое значение 60 «по умолчанию» один раз сбрасывается. */
+const FPSCAP_OPTS = [30, 60, 120, 144, 0];
+const FPSCAP = { limit:0, nextT:0, rawLast:0, rawEma:0, hz:60, ivs:[] };
+try {
+  const sv = localStorage.getItem('dota-sens-fpscap');
+  const migrated = localStorage.getItem('dota-sens-fpscap-v2');
+  if(sv !== null){ const v = parseInt(sv, 10); if(FPSCAP_OPTS.includes(v)) FPSCAP.limit = v; }
+  if(!migrated){ if(FPSCAP.limit === 60) FPSCAP.limit = 0; localStorage.setItem('dota-sens-fpscap-v2', '1'); localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); }
+} catch(err) {}
+function fpsCapSet(v){
+  FPSCAP.limit = FPSCAP_OPTS.includes(v) ? v : 0; FPSCAP.nextT = 0;
+  try { localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); } catch(err) {}
+}
+function fpsCapCycle(){
+  FPSCAP.limit = FPSCAP_OPTS[(FPSCAP_OPTS.indexOf(FPSCAP.limit) + 1) % FPSCAP_OPTS.length];
+  FPSCAP.nextT = 0;
+  try { localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); } catch(err) {}
+}
+
+/* ===== PERF-DIAG: ВРЕМЕННАЯ диагностическая панель (F9) =====
+   Выключена по умолчанию, в консоль ничего не пишет, в выключенном состоянии стоит одну проверку булева на секцию.
+   Меряет CPU-время вызовов по секциям кадра (GPU-растеризация canvas сюда не входит — она «прилетает» в конце кадра).
+   Чтобы убрать диагностику: удалить этот блок, вызовы pdT()/pdE()/pdFrame()/drawPerfDiag() и обработчик F9 ниже. */
+const PERFD = {
+  on:false, frames:0, t0:0, lastNow:0, long:0, worstGap:0, shown:{fps:0, long:0, worstGap:0, frameMs:0},
+  /* 0.10.7.1: s_* — подсистемы update(); время «ЧИСТОЕ» (self-time, вложенные секции вычитаются), их сумма = update().
+     n_* — счётчики вызовов за кадр. */
+  keys:['update','ai','terrain','ambient','units','world','particles','fx973','hud','fog','frame',
+        's_events','s_world','s_heroes','s_creeps','s_move','s_collide','s_target','s_los','s_losC','s_combat','s_damage','s_cd','s_status',
+        's_proj','s_aoe','s_walls','s_fx','s_clean','s_cam','s_vision','s_net','s_fx973','s_other',
+        'n_update','n_los','n_canMove','n_find','n_damage','n_part'],
+  cur:{}, acc:{}, max:{}, avg:{}, pk:{},
+  hist:[],                                                    /* последние интервалы по 0.5 с — для отчёта (F10) */
+  mem:{last:0, alloc:0, gc:0, gcFrameMax:0, floors:[], shown:{allocMBs:0, gcs:0, gcFrameMax:0, heapMB:0, floorDeltaKBs:0, ok:false}}
+};
+for(const k of PERFD.keys){ PERFD.cur[k] = 0; PERFD.acc[k] = 0; PERFD.max[k] = 0; PERFD.avg[k] = 0; PERFD.pk[k] = 0; }
+/* --- стек секций: pB(k) входит в секцию, pX() выходит; время идёт только верхней секции --- */
+const PS = {k:new Array(48), n:0, mark:0};
+function pB(k){
+  if(!PERFD.on) return;
+  const now = performance.now();
+  if(PS.n > 0) PERFD.cur[PS.k[PS.n - 1]] += now - PS.mark;
+  PS.k[PS.n++] = k; PS.mark = now;
+}
+function pX(){
+  if(!PERFD.on || PS.n === 0) return;
+  const now = performance.now();
+  PERFD.cur[PS.k[PS.n - 1]] += now - PS.mark;
+  PS.n--; PS.mark = now;
+}
+function pN(k){ if(PERFD.on) PERFD.cur[k]++; }
+function pdT(){ return PERFD.on ? performance.now() : 0; }
+function pdE(k, t0){ if(t0) PERFD.cur[k] += performance.now() - t0; }
+/* --- обёртки существующих функций/методов: ставятся при включении F9 и снимаются при выключении (в выкл. состоянии нулевая цена) --- */
+const PD_WRAPS = [];      /* [объект, имя, оригинал, обёртка] */
+function pdMake(fn, key){
+  return function(a, b, c, d, e){
+    if(!PERFD.on) return fn.call(this, a, b, c, d, e);
+    pB(key);
+    try { return fn.call(this, a, b, c, d, e); } finally { pX(); }
+  };
+}
+let pdLosN = 0;
+function pdInstall(){
+  if(PD_WRAPS.length) return;
+  const put = (obj, name, key, make) => {
+    const orig = obj[name]; if(typeof orig !== 'function') return;
+    const w = make ? make(orig) : pdMake(orig, key);
+    obj[name] = w; PD_WRAPS.push([obj, name, orig, w]);
+  };
+  /* глобальные function-декларации: привязка перезаписываема; значение передаём через временный глобал */
+  const setFn = (name, key, make) => {
+    try {
+      const orig = (0, eval)(name);
+      if(typeof orig !== 'function') return;
+      const w = make ? make(orig) : pdMake(orig, key);
+      window.__pdW = w; (0, eval)(name + ' = window.__pdW'); delete window.__pdW;
+      PD_WRAPS.push([null, name, orig, w]);
+    } catch(err) { console.warn('pd wrap', name, err); }
+  };
+  for(const [n, k] of [['tickYosypEffects','s_status'],['tickRupture','s_status'],['applyDamage','s_damage'],
+                       ['updateBaseRooms','s_world'],['updateMo3giMines','s_world'],['olexTick','s_world'],['updateRoshan','s_world'],
+                       ['updateVision','s_vision'],['updateWards','s_vision'],['updateTowerFx','s_fx'],['updateDamageNumbers','s_fx'],
+                       ['resolveBaseWalls','s_collide'],['resolveTreeOverlap','s_collide'],['towerCombatTick','s_target']]) setFn(n, k);
+  setFn('canMoveTo', 's_collide', fn => function(x, y, r, it){ if(!PERFD.on) return fn(x, y, r, it); PERFD.cur.n_canMove++; pB('s_collide'); try { return fn(x, y, r, it); } finally { pX(); } });
+  /* hasTreeCover вызывается тысячи раз за кадр — время берём выборкой 1/4 и масштабируем (иначе performance.now() исказит замер).
+     s_los — вызовы из поиска цели (findTarget/aggro), s_losC — вызовы из updateCombat (проверка видимости цели при атаке). */
+  setFn('hasTreeCover', 's_los', fn => function(att, tgt){
+    if(!PERFD.on) return fn(att, tgt);
+    PERFD.cur.n_los++;
+    if((++pdLosN & 3) !== 0) return fn(att, tgt);
+    const t0 = performance.now();
+    const r = fn(att, tgt);
+    const dur = (performance.now() - t0) * 4;
+    const top = PS.n > 0 ? PS.k[PS.n - 1] : null;
+    PERFD.cur[top === 's_combat' ? 's_losC' : 's_los'] += dur;
+    if(top) PERFD.cur[top] -= dur;                               /* вычитаем из секции-вызывающего — «чистое» время сохраняется */
+    return r;
+  });
+  const P = Unit.prototype;
+  put(P, 'tickTimers', 's_status'); put(P, 'updateMove', 's_move'); put(P, 'updateCombat', 's_combat');
+  put(Creep.prototype, 'findTarget', 's_target', fn => function(){ if(!PERFD.on) return fn.call(this); PERFD.cur.n_find++; pB('s_target'); try { return fn.call(this); } finally { pX(); } });
+  put(Creep.prototype, 'updateAI', 's_target'); put(NeutralCreep.prototype, 'updateAI', 's_target');
+  put(NeutralCreep.prototype, 'updateCombat', 's_combat');
+}
+function pdUninstall(){
+  while(PD_WRAPS.length){
+    const [obj, name, orig, w] = PD_WRAPS.pop();
+    try {
+      if(obj){ if(obj[name] === w) obj[name] = orig; }
+      else { window.__pdW = orig; (0, eval)(name + ' = window.__pdW'); delete window.__pdW; }
+    } catch(err) {}
+  }
+  PS.n = 0;
+}
+function pdReset(){
+  for(const k of PERFD.keys){ PERFD.cur[k] = 0; PERFD.acc[k] = 0; PERFD.max[k] = 0; PERFD.avg[k] = 0; PERFD.pk[k] = 0; }
+  PERFD.frames = 0; PERFD.t0 = 0; PERFD.long = 0; PERFD.worstGap = 0; PERFD.hist.length = 0; PS.n = 0;
+  const M = PERFD.mem; M.last = 0; M.alloc = 0; M.gc = 0; M.gcFrameMax = 0; M.floors.length = 0;
+}
+function pdSetOn(v){
+  if(v === PERFD.on) return;
+  PERFD.on = v;
+  if(v){ pdInstall(); pdReset(); } else { pdUninstall(); PERFD.on = false; }
+}
+function pdFrame(now, frameStart){
+  const P = PERFD, M = P.mem;
+  P.cur.frame = performance.now() - frameStart;
+  /* память/GC (Chrome: performance.memory; для точных значений нужен флаг --enable-precise-memory-info) */
+  const pm = performance.memory;
+  let gcThisFrame = false;
+  if(pm){
+    const h = pm.usedJSHeapSize;
+    if(M.last){
+      const dh = h - M.last;
+      if(dh > 0) M.alloc += dh;
+      else if(dh < -262144){ M.gc++; gcThisFrame = true; M.floors.push([now, h]); if(M.floors.length > 120) M.floors.shift(); }
+    }
+    M.last = h; M.shown.heapMB = h / 1048576; M.shown.ok = true;
+  }
+  if(gcThisFrame && P.cur.frame > M.gcFrameMax) M.gcFrameMax = P.cur.frame;
+  if(!P.t0){ P.t0 = now; P.lastNow = now; return; }
+  const gap = now - P.lastNow; P.lastNow = now;
+  if(gap > P.worstGap) P.worstGap = gap;
+  if(gap > 33.4) P.long++;
+  P.frames++;
+  for(const k of P.keys){ const v = P.cur[k]; P.acc[k] += v; if(v > P.max[k]) P.max[k] = v; P.cur[k] = 0; }
+  PS.n = 0;
+  const span = now - P.t0;
+  if(span >= 500){
+    for(const k of P.keys){ P.avg[k] = P.acc[k] / P.frames; P.pk[k] = P.max[k]; P.acc[k] = 0; P.max[k] = 0; }
+    P.shown.fps = P.frames * 1000 / span; P.shown.frameMs = span / P.frames;
+    P.shown.long = P.long * 1000 / span; P.shown.worstGap = P.worstGap;
+    const S = M.shown;
+    S.allocMBs = M.alloc / 1048576 * 1000 / span; S.gcs = M.gc * 1000 / span; S.gcFrameMax = M.gcFrameMax;
+    /* утечка: тренд «дна» кучи (значения сразу после GC) за последние ~30 с */
+    const fl = M.floors;
+    if(fl.length >= 3){
+      let i0 = 0; while(i0 < fl.length - 2 && now - fl[i0][0] > 30000) i0++;
+      const dt = (fl[fl.length - 1][0] - fl[i0][0]) / 1000;
+      S.floorDeltaKBs = dt > 4 ? (fl[fl.length - 1][1] - fl[i0][1]) / 1024 / dt : 0;
+    }
+    M.alloc = 0; M.gc = 0; M.gcFrameMax = 0;
+    P.hist.push({avg:Object.assign({}, P.avg), pk:Object.assign({}, P.pk), fps:P.shown.fps, frameMs:P.shown.frameMs,
+                 mem:{allocMBs:S.allocMBs, gcs:S.gcs, gcFrameMax:S.gcFrameMax, heapMB:S.heapMB, floorDeltaKBs:S.floorDeltaKBs},
+                 n:{units:units.length, proj:projectiles.length, part:particles.length, fxs:fxs.length, texts:texts.length, aoes:aoes.length, walls:walls.length, trees:trees.length}});
+    if(P.hist.length > 60) P.hist.shift();
+    P.frames = 0; P.long = 0; P.worstGap = 0; P.t0 = now;
+  }
+}
+window.addEventListener('keydown', e => {
+  if(e.key === 'F10'){
+    e.preventDefault();
+    const txt = pdReport();
+    try { navigator.clipboard.writeText(txt); } catch(err) {}
+    console.log(txt);
+    return;
+  }
+  if(e.key !== 'F9') return;
+  e.preventDefault();
+  if(e.shiftKey){ fpsCapCycle(); return; }
+  pdSetOn(!PERFD.on);
+});
+/* Текстовый отчёт по накопленным интервалам 0.5 с (F10 — копирует в буфер обмена и пишет в консоль). Среднее — по avg, пик — максимум pk. */
+const PD_ROWS = [
+  ['События: боты-сценарии, чат, голоса, руны, волны', 's_events'],
+  ['ИИ ботов (updateEnemyAI)',                      'ai'],
+  ['Объекты мира: комнаты баз, мины, Олекс, Рошан',  's_world'],
+  ['Цикл героев / прочее в Hero.update',            's_heroes'],
+  ['Цикл крипов и нейтралов / прочее',              's_creeps'],
+  ['Передвижение (updateMove)',                     's_move'],
+  ['Столкновения (canMoveTo, деревья, стены баз)',  's_collide'],
+  ['Поиск целей (findTarget, aggro, башни)',        's_target'],
+  ['LOS через деревья при ПОИСКЕ цели (выборка)',   's_los'],
+  ['LOS через деревья при АТАКЕ (выборка)',         's_losC'],
+  ['Атаки (updateCombat)',                          's_combat'],
+  ['Урон (applyDamage + цепочка обёрток)',          's_damage'],
+  ['Перезарядки навыков и предметов',               's_cd'],
+  ['Состояния и эффекты (tickTimers, баффы)',       's_status'],
+  ['Снаряды',                                       's_proj'],
+  ['AoE-зоны',                                      's_aoe'],
+  ['Стены (Fissure/лёд)',                           's_walls'],
+  ['Частицы, FX, тексты, трава',                    's_fx'],
+  ['Очистка массивов (compact/filter)',             's_clean'],
+  ['Камера',                                        's_cam'],
+  ['Обзор и туман (updateVision, варды)',           's_vision'],
+  ['Сеть и синхронизация',                          's_net'],
+  ['fx973 tick',                                    's_fx973'],
+  ['Прочее (остаток update)',                       's_other']
+];
+const PD_SUB_KEYS = ['s_events','ai','s_world','s_heroes','s_creeps','s_move','s_collide','s_target','s_los','s_losC','s_combat','s_damage','s_cd','s_status','s_proj','s_aoe','s_walls','s_fx','s_clean','s_cam','s_vision','s_net','s_fx973','s_other'];
+function pdSum(o){ let s = 0; for(const k of PD_SUB_KEYS) s += (o[k] || 0); return s; }
+function pdReport(){
+  const H = PERFD.hist;
+  if(!H.length) return 'PERF-DIAG: нет данных (включите F9 и подождите пару секунд)';
+  const n = H.length, mean = k => H.reduce((s, h) => s + (h.avg[k] || 0), 0) / n, peak = k => Math.max(...H.map(h => h.pk[k] || 0));
+  const f = v => v.toFixed(2).padStart(7);
+  const L = [];
+  L.push('PERF-DIAG v' + (typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : '?') + '  интервалов по 0.5 с: ' + n);
+  L.push('FPS ' + mean('frame').toFixed(1) + ' мс/кадр(CPU)   FPS-средний ' + (H.reduce((s, h) => s + h.fps, 0) / n).toFixed(0));
+  L.push('');
+  L.push('update() всего        среднее ' + f(mean('update')) + ' мс   пик ' + f(peak('update')) + ' мс  (подшагов/кадр ' + mean('n_update').toFixed(2) + ')');
+  L.push('--- подсистемы update(): чистое время, мс/кадр (среднее | пик) ---');
+  const rows = PD_ROWS.map(r => [r[0], mean(r[1]), peak(r[1])]).sort((a, b) => b[1] - a[1]);
+  for(const r of rows) L.push(r[0].padEnd(50) + f(r[1]) + ' |' + f(r[2]));
+  L.push('сумма подсистем'.padEnd(50) + f(PD_SUB_KEYS.reduce((s, k) => s + mean(k), 0)));
+  L.push('');
+  L.push('вызовов за кадр: hasTreeCover ' + mean('n_los').toFixed(0) + ', canMoveTo ' + mean('n_canMove').toFixed(0) + ', findTarget ' + mean('n_find').toFixed(0));
+  const ml = H[n - 1];
+  L.push('память: куча ' + ml.mem.heapMB.toFixed(1) + ' МБ, аллокации ' + (H.reduce((s, h) => s + h.mem.allocMBs, 0) / n).toFixed(2) + ' МБ/с, GC ' +
+         (H.reduce((s, h) => s + h.mem.gcs, 0) / n).toFixed(2) + '/с, худший GC-кадр ' + Math.max(...H.map(h => h.mem.gcFrameMax)).toFixed(1) + ' мс, дно кучи ' + ml.mem.floorDeltaKBs.toFixed(0) + ' КБ/с');
+  L.push('объекты: ' + Object.entries(ml.n).map(([k, v]) => k + '=' + v).join(' '));
+  return L.join('\n');
+}
+window.__perfReport = pdReport;
+function drawPerfDiag(){
+  if(!PERFD.on) return;
+  const P = PERFD, A = P.avg, K = P.pk;
+  const effAvg = Math.max(0, A.world - A.units) + A.fx973, effPk = Math.max(0, K.world - K.units) + K.fx973;
+  const rows = [
+    ['update (логика)',      A.update,    K.update],
+    ['  └ ИИ ботов',         A.ai,        K.ai],
+    ['отрисовка юнитов',     A.units,     K.units],
+    ['drawAmbientWorld',     A.ambient,   K.ambient],
+    ['drawTerrain*',         A.terrain,   K.terrain],
+    ['эффекты + частицы',    effAvg,      effPk],
+    ['  └ только частицы',   A.particles, K.particles],
+    ['HUD и интерфейс',      A.hud,       K.hud],
+    ['туман + bloom',        A.fog,       K.fog],
+    ['КАДР целиком (CPU)',   A.frame,     K.frame]
+  ];
+  const aliveUnits = (() => { let n = 0; for(let i = 0; i < units.length; i++) if(!units[i].dead) n++; return n; })();
+  const hz = FPSCAP.rawEma > 0 ? Math.round(1000 / FPSCAP.rawEma) : 0;
+  const W = 330, H = 44 + rows.length * 16 + 66, x = VW - W - 8, y = 30;
+  ctx.save();
+  ctx.setTransform(appliedRenderScale,0,0,appliedRenderScale,0,0);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(8,9,14,0.88)'; ctx.fillRect(x, y, W, H);
+  ctx.strokeStyle = 'rgba(215,179,106,0.7)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, W - 1, H - 1);
+  ctx.font = 'bold 11px Consolas, monospace'; ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffd568'; ctx.fillText('F9  ДИАГНОСТИКА ПРОИЗВОДИТЕЛЬНОСТИ (временная)', x + 8, y + 14);
+  ctx.font = '11px Consolas, monospace';
+  ctx.fillStyle = P.shown.fps >= 55 ? '#7fe3a0' : (P.shown.fps >= 30 ? '#ffd568' : '#ff7b6b');
+  ctx.fillText('FPS ' + P.shown.fps.toFixed(0) + '  кадр ' + P.shown.frameMs.toFixed(1) + ' мс  худший ' + P.shown.worstGap.toFixed(0) + ' мс', x + 8, y + 29);
+  ctx.fillStyle = P.shown.long > 0.5 ? '#ff7b6b' : '#9fb0c4';
+  ctx.fillText('фризов >33 мс: ' + P.shown.long.toFixed(1) + '/с   монитор ≈' + (hz || '?') + ' Гц  лимит: ' + (FPSCAP.limit || 'выкл'), x + 8, y + 42);
+  let yy = y + 44 + 12;
+  const barX = x + 168, barW = 70, budget = 16.7;
+  for(const r of rows){
+    const a = r[1] || 0, p = r[2] || 0;
+    ctx.fillStyle = '#c9d3df'; ctx.fillText(r[0], x + 8, yy);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fillRect(barX, yy - 8, barW, 8);
+    ctx.fillStyle = a < 2 ? '#7fe3a0' : (a < 5 ? '#ffd568' : '#ff7b6b');
+    ctx.fillRect(barX, yy - 8, Math.min(barW, barW * a / budget), 8);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#e6ecf3';
+    ctx.fillText(a.toFixed(2), x + W - 52, yy);
+    ctx.fillStyle = p > 8 ? '#ff7b6b' : '#8d9aab';
+    ctx.fillText(p.toFixed(1), x + W - 8, yy);
+    ctx.textAlign = 'left';
+    yy += 16;
+  }
+  ctx.fillStyle = '#8d9aab'; ctx.fillText('мс/кадр: среднее | пик (за 0.5 с)', x + 8, yy + 2);
+  ctx.fillStyle = '#c9d3df';
+  ctx.fillText('юнитов ' + aliveUnits + '/' + units.length + '  снарядов ' + projectiles.length + '  частиц ' + particles.length, x + 8, yy + 17);
+  ctx.fillText('зон ' + aoes.length + '  эффектов ' + fxs.length + '  текстов ' + texts.length + '  ambient ' + AMB.parts.length, x + 8, yy + 31);
+  ctx.fillStyle = '#6f7d8f';
+  ctx.fillText('* terrain — только в кадры перерисовки слоя   Shift+F9: лимит FPS   F10: отчёт', x + 8, yy + 45);
+  /* ---- 0.10.7.1: панель подсистем update() (чистое время, мс/кадр: среднее | пик за 0.5 с) ---- */
+  const W2 = 392, rows2 = PD_ROWS.map(r => [r[0], A[r[1]] || 0, K[r[1]] || 0]);
+  const memS = P.mem.shown, H2 = 62 + (rows2.length + 1) * 15 + 58, x2 = x - W2 - 8;
+  ctx.fillStyle = 'rgba(8,9,14,0.88)'; ctx.fillRect(x2, y, W2, H2);
+  ctx.strokeStyle = 'rgba(215,179,106,0.7)'; ctx.strokeRect(x2 + 0.5, y + 0.5, W2 - 1, H2 - 1);
+  ctx.font = 'bold 11px Consolas, monospace'; ctx.fillStyle = '#ffd568';
+  ctx.fillText('update(): ПОДСИСТЕМЫ (чистое время, мс/кадр)', x2 + 8, y + 14);
+  ctx.font = '11px Consolas, monospace'; ctx.fillStyle = '#9fb0c4';
+  ctx.fillText('всего update ' + A.update.toFixed(2) + ' | пик ' + K.update.toFixed(1) + '   подшагов ' + A.n_update.toFixed(1) + '/кадр', x2 + 8, y + 29);
+  ctx.fillText('вызовов/кадр: LOS ' + A.n_los.toFixed(0) + '  canMove ' + A.n_canMove.toFixed(0) + '  findTarget ' + A.n_find.toFixed(0), x2 + 8, y + 43);
+  const order = rows2.map((r, i) => i).sort((i, j) => rows2[j][1] - rows2[i][1]);
+  const top3 = new Set(order.slice(0, 3));
+  let y2 = y + 58;
+  const bx = x2 + 262, bw = 50;
+  rows2.forEach((r, i) => {
+    const a = r[1], p = r[2];
+    ctx.fillStyle = top3.has(i) ? '#ffd568' : '#c9d3df'; ctx.textAlign = 'left';
+    ctx.fillText(r[0].length > 33 ? r[0].slice(0, 32) + '…' : r[0], x2 + 8, y2);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fillRect(bx - 4, y2 - 8, bw, 8);
+    ctx.fillStyle = a < 0.5 ? '#7fe3a0' : (a < 2 ? '#ffd568' : '#ff7b6b');
+    ctx.fillRect(bx - 4, y2 - 8, Math.min(bw, bw * a / 6), 8);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#e6ecf3';
+    ctx.fillText(a.toFixed(2), x2 + W2 - 52, y2);
+    ctx.fillStyle = p > 5 ? '#ff7b6b' : '#8d9aab';
+    ctx.fillText(p.toFixed(1), x2 + W2 - 8, y2);
+    y2 += 15;
+  });
+  ctx.textAlign = 'left'; ctx.fillStyle = '#8d9aab';
+  ctx.fillText('сумма подсистем ' + pdSum(A).toFixed(2) + '   (жёлтые — топ-3)', x2 + 8, y2 + 2);
+  ctx.fillStyle = '#c9d3df';
+  if(memS.ok){
+    ctx.fillText('куча ' + memS.heapMB.toFixed(0) + ' МБ  аллок ' + memS.allocMBs.toFixed(2) + ' МБ/с  GC ' + memS.gcs.toFixed(1) + '/с', x2 + 8, y2 + 18);
+    ctx.fillStyle = memS.floorDeltaKBs > 150 ? '#ff7b6b' : '#c9d3df';
+    ctx.fillText('худший GC-кадр ' + memS.gcFrameMax.toFixed(1) + ' мс   дно кучи ' + (memS.floorDeltaKBs >= 0 ? '+' : '') + memS.floorDeltaKBs.toFixed(0) + ' КБ/с', x2 + 8, y2 + 32);
+  } else ctx.fillText('память: performance.memory недоступна (только Chrome)', x2 + 8, y2 + 18);
+  ctx.restore();
+}
 
 const clamp = (v,a,b) => v<a?a:(v>b?b:v);
 const rnd   = (a,b) => a + Math.random()*(b-a);
@@ -84,6 +438,7 @@ let ctx    = canvas.getContext('2d');
 const onlineEntryElement = document.getElementById('online-entry');
 const terrainFrameCanvas = document.createElement('canvas');
 const terrainFrameCtx = terrainFrameCanvas.getContext('2d');
+let terrainScale = 1;   /* плотность пикселей слоя рельефа (≥1): держит землю резкой на HiDPI */
 let terrainFrameValid = false;
 let terrainFrameIndex = 0;
 const fogCanvas = document.createElement('canvas');
@@ -678,7 +1033,7 @@ const SHOP_ITEMS = {
   joelBoots: {name:'Сапог Джоэла', icon:'▲', cost:500, desc:'Пассивно: +45 к скорости передвижения.', color:'#e7c77a', speed:45, active:false},
   tango: {name:'Танго', icon:'♣', cost:90, desc:'Активный расходуемый предмет: съедает ближайшее дерево и восстанавливает 90 HP.', color:'#79d46c', active:true},
   fangs: {name:'Клыки Васьки', icon:'✦', cost:500, desc:'Пассивно: +20 к урону обычных атак и +5 к урону каждой способности.', color:'#ff8d8d', damage:20, spellDamage:5, active:false},
-  bkb: {name:'БКБ', icon:'✚', cost:1750, desc:'Активный: на 10 сек. снижает урон обычных атак на 60% и снимает оглушение. КД 50 сек.', color:'#f0c36a', active:true},
+  bkb: {name:'БКБ', icon:'✚', cost:1750, desc:'Активный: на 10 сек. снижает урон обычных атак на 72% и снимает оглушение. КД 25 сек.', color:'#f0c36a', active:true},
   pt: {name:'ПТ', icon:'◆', cost:200, totalCost:1200, desc:'Сборка: Сапог Джоэла + Клыки Васьки + 100 монет. Пассивно: +40 урона, +15 скорости передвижения и +15% к скорости атаки.', color:'#ff9e5d', active:false, damage:40, speed:15, attackSpeedBonus:0.15},
   blink: {name:'Блинк', icon:'◇', cost:1150, range:500, desc:'Активный: телепортирует героя к курсору на расстояние до 500 единиц, сбрасывая движение и атаку. КД 20 сек.', color:'#8fd8ff', active:true},
   evsyutin: {name:'Еблет Евсютина', icon:'♥', cost:1250, desc:'Пассивно: +500 к максимальному и текущему здоровью.', color:'#ff7898', hp:500, active:false},
@@ -700,7 +1055,7 @@ const SHOP_ITEMS = {
   ,dagonEmpire: {name:'Дагонская империя', icon:'⚡', cost:1100, desc:'Активный: наносит выбранному вражескому бойцу 1200 магического урона. КД 10 сек.', color:'#ff4f8b', cooldown:10, damage:1200, active:true}
   ,timurPillow: {name:'Подушка тимура', icon:'☁', cost:200, desc:'Активный расходуемый предмет: лечит 600 HP за 10 секунд. Любой урон врага сразу прерывает лечение.', color:'#9ed8ff', active:true}
   ,brainEye: {name:'Оторванный Глаз Мозгов', icon:'◉', cost:1900, desc:'Пассивно: +210 к дальности атаки героя.', color:'#ff8fd8', attackRange:210, active:false}
-  ,brainAss: {name:'Срака мо3гов', icon:'✹', cost:2050, desc:'Активный: на 2 секунды даёт +350 к скорости атаки и +250 к урону. КД 24 секунды.', color:'#ff638d', activeDuration:2, attackSpeed:3.5, damage:250, cooldown:24, active:true}
+  ,brainAss: {name:'Срака мо3гов', icon:'✹', cost:2050, desc:'Активный: на 3 секунды даёт +350 к скорости атаки и +250 к урону. КД 24 секунды.', color:'#ff638d', activeDuration:3, attackSpeed:3.5, damage:250, cooldown:24, active:true}
   ,aghanimScepter: {name:'Аганим Скептер', icon:'✹', cost:2000, desc:'Пассивно: улучшает уникальную механику героя — дополнительные снаряды, заряды, радиус или урон зависят от героя.', color:'#b992ff', active:false}
 };
 const SHOP_ITEM_IDS = [
@@ -725,7 +1080,8 @@ SHOP_ITEMS.pt.cost = 100;
 SHOP_ITEMS.pt.totalCost = SHOP_ITEMS.pt.totalCost - 186 + 100;
 SHOP_ITEMS.manaTome.cost = 200;
 SHOP_ITEMS.superBoots.cost = 1350;
-SHOP_ITEMS.bkb.cost = 1750;
+/* 0.10.6: БКБ — цена 1850 (+100), КД 25 вместо 50, сопротивление 72% вместо 60% */
+SHOP_ITEMS.bkb.cost = 1850;
 SHOP_ITEMS.mantledSteel.cost = 2400;
 SHOP_ITEMS.ilyaHair.cost = 1500;
 SHOP_ITEMS.arcadiaScar.cost = 2400;
@@ -736,6 +1092,16 @@ SHOP_ITEMS.timurPillow.cost = 200;
 SHOP_ITEMS.tornBrainHand.cost = 1300;
 SHOP_ITEMS.tornBrainHand.cooldown = 12;
 SHOP_ITEMS.brainAss.cost = 2050;
+/* 0.10.6: РЕБАЛАНС ПРЕДМЕТОВ. Цены указаны уже с учётом множителя 0.93 (то, что видно в магазине).
+   Клыки Васьки 465 → 430 (ПТ дешевле на столько же), Блинк 1070 → 1000, Оторванный Глаз Мозгов 1767 → 2267 и дальность +100 вместо +210,
+   Мунуция 4185 → 2600. Сборные предметы (ПТ, Супер-блинк, Эгида Вечности) считаются из цен частей автоматически. */
+SHOP_ITEMS.fangs.cost = 430;
+SHOP_ITEMS.pt.totalCost = SHOP_ITEMS.pt.totalCost - 35;
+SHOP_ITEMS.blink.cost = 1000;
+SHOP_ITEMS.brainEye.cost = 2267;
+SHOP_ITEMS.brainEye.attackRange = 100;
+SHOP_ITEMS.brainEye.desc = 'Пассивно: +100 к дальности атаки героя.';
+SHOP_ITEMS.munition.cost = 2600;
 /* Новые предметы добавлены ПОСЛЕ множителя 0.93, поэтому цена в магазине ровно такая, как указана. */
 SHOP_ITEMS.dianaPants = {
   name:'Трусы Дианы', icon:'♡', cost:3500, color:'#ff6fb0', active:true,
@@ -784,7 +1150,7 @@ SHOP_ITEMS.holyLocket = {
   healAmp:0.30, maxCharges:20, chargeInterval:4, hpPerCharge:30, mpPerCharge:15, cooldown:4, castRange:700
 };
 SHOP_ITEMS.nullifier = {
-  name:'Нуллификатор', icon:'⊘', cost:2000, color:'#b07cff', active:true,
+  name:'Нуллификатор', icon:'⊘', cost:1750, color:'#b07cff', active:true,
   desc:'Активный: на 5 сек. вешает на вражеского бойца печать пустоты — срывает с него все положительные эффекты сразу и продолжает срывать новые каждый кадр. Пока печать действует, у цели не работают БКБ, Замисть, Супер сапог, Мантированная сталь, Подушка Тимура и Вейкер Ветра. Дальность 700. КД 16 сек.',
   cooldown:16, duration:5, castRange:700
 };
@@ -797,9 +1163,9 @@ SHOP_ITEM_IDS.push('kayaSange','windWaker','holyLocket','nullifier','disperser')
 
 /* ===== 0.9.0: три новых предмета (цены ровно как указаны — добавлены после множителя 0.93) ===== */
 SHOP_ITEMS.valakinsens = {
-  name:'Валакинсенс', icon:'✚', cost:1900, color:'#5fe0a0', active:true,
-  desc:'Пассивно: +15 к восстановлению здоровья в секунду. Активный: на 3 сек. даёт +50% сопротивления урону и +100 к скорости передвижения. КД 20 сек.',
-  hpRegen:15, activeDuration:3, cooldown:20, damageResistance:0.50, moveSpeed:100
+  name:'Валакинсенс', icon:'✚', cost:1800, color:'#5fe0a0', active:true,
+  desc:'Пассивно: +22 к восстановлению здоровья в секунду. Активный: на 3 сек. даёт +50% сопротивления урону и +100 к скорости передвижения. КД 20 сек.',
+  hpRegen:22, activeDuration:3, cooldown:20, damageResistance:0.50, moveSpeed:100
 };
 SHOP_ITEMS.thoredHead = {
   name:'Торированная бошка', icon:'☠', cost:1660, color:'#ff9a4d', active:true,
@@ -1140,7 +1506,7 @@ const CREATOR_BUILDS = {
     title:'Мо3ги  /  Военный инженер',
     categories:[
       {name:'СТАРТОВЫЙ ЗАКУП',items:[['tango','Лечение, пока мины и дрон делают работу.'],['mango','Мана на дронов и мины.']]},
-      {name:'РАННЯЯ ИГРА',items:[['joelBoots','Скорость для безопасных позиций.'],['brainEye','+210 дальности — стреляй и ставь мины издалека.']]},
+      {name:'РАННЯЯ ИГРА',items:[['joelBoots','Скорость для безопасных позиций.'],['brainEye','+100 дальности — стреляй и ставь мины издалека.']]},
       {name:'CORE',items:[['pt','Урон и темп атак для дальнего боя.'],['semenHead','+100 урона за недорого.'],['manaHooves','+800 маны на дронов и мины.']]},
       {name:'ПО СИТУАЦИИ / ЛЕЙТ',items:[['kinglandia','+250 урона и +50 к способностям — дрон бьёт ещё больнее.'],['bkb','Защищает ключевого дальнобойщика.'],['aghanimShard','Дополнительный навык для зонного контроля.']]}
     ]
@@ -1204,7 +1570,7 @@ const CREATOR_BUILDS = {
     categories:[
       {name:'СТАРТОВЫЙ ЗАКУП',items:[['tango','Лечение для безопасного фарма.'],['mango','Мана на Shrapnel.']]},
       {name:'РАННЯЯ ИГРА',items:[['joelBoots','Скорость для отхода.'],['fangs','Урон Headshot растёт.']]},
-      {name:'CORE',items:[['pt','Урон и скорость атаки — основа.'],['brainEye','+210 дальности возвращает снайперу его главное оружие.'],['semenHead','+100 урона за недорого.']]},
+      {name:'CORE',items:[['pt','Урон и скорость атаки — основа.'],['brainEye','+100 дальности возвращает снайперу его главное оружие.'],['semenHead','+100 урона за недорого.']]},
       {name:'ПО СИТУАЦИИ / ЛЕЙТ',items:[['kingSlayer','Урон, скорость атаки и вампиризм для хрупкого стрелка.'],['satanic','Здоровье и вампиризм — чтобы пережить заход.'],['bkb','Не даёт убить с контроля.']]}
     ]
   },
@@ -1230,9 +1596,18 @@ const CREATOR_BUILDS = {
     title:'Олекс  /  Программист-контроллер',
     categories:[
       {name:'СТАРТОВЫЙ ЗАКУП',items:[['tango','Лечение на линии; ресурс Олекса — процессор, а не мана.'],['timurPillow','Дешёвые 600 HP между драками.']]},
-      {name:'РАННЯЯ ИГРА',items:[['joelBoots','Скорость, чтобы держать дистанцию.'],['brainEye','+210 дальности для безопасного Q без КД.']]},
+      {name:'РАННЯЯ ИГРА',items:[['joelBoots','Скорость, чтобы держать дистанцию.'],['brainEye','+100 дальности для безопасного Q без КД.']]},
       {name:'CORE',items:[['archmageRobe','+25% урона способностей и -35% КД — турель и ульта чаще.'],['kayaSange','Здоровье и +18% урона способностей.'],['octarineCore','-25% КД на способности и предметы.']]},
       {name:'ПО СИТУАЦИИ / ЛЕЙТ',items:[['sorcererCrown','-40% КД и +40% урона способностей: Синий экран смерти почти всегда готов.'],['aghanimScepter','Турель живёт 18 секунд, ульта дольше.'],['bkb','Защита, пока арена ульты работает.']]}
+    ]
+  },
+  sensed: {
+    title:'Сенсированная  /  Пулемётчица',
+    categories:[
+      {name:'СТАРТОВЫЙ ЗАКУП',items:[['tango','Лечение на линии.'],['mango','Мана на гранаты.']]},
+      {name:'РАННЯЯ ИГРА',items:[['joelBoots','Скорость и отход.'],['fangs','Урон в каждой пуле.']]},
+      {name:'CORE',items:[['pt','ПТ: урон и скорость атаки для пулемёта.'],['brainEye','+100 дальности атаки.'],['semenHead','+100 урона.']]},
+      {name:'ПО СИТУАЦИИ / ЛЕЙТ',items:[['kingSlayer','Урон, скорость атаки и вампиризм.'],['satanic','Здоровье и вампиризм.'],['bkb','Не даёт убить с контроля.']]}
     ]
   },
   malit: {
@@ -2704,6 +3079,7 @@ const SCEPTER_UPGRADES = {
   vaspassir:'Гранаты летят дальше и оглушают на 2.8 с, копии живут дольше, ульта призывает +2 молниеносные копии',
   earthshaker:'Enchant Totem превращается в прыжок с приземлением, наносящим урон и оглушение по области',
   olex:'Турель живёт 18 секунд, Синий экран смерти длится 6,5 секунды',
+  sensed:'Огненный шквал длится 15 секунд вместо 10, робот живёт на 4 секунды дольше',
   savely:'Форма Трансформера длится дольше, уворот срабатывает на каждом третьем ударе и Савелий получает +30% сопротивления магии'
 };
 
@@ -2766,10 +3142,10 @@ function applyDamage(target, amount, source){
   if(shardMark) amount *= 1 + shardMark.val;
   if(source && source.def && source.def.id === 'golly' && source.buffs && source.buffs.some(b => b.type === 'gollyRed')) amount *= 2;
   if(source && source.attack && target.bkbActive > 0){
-    amount *= 0.4;
+    amount *= 0.28; /* 0.10.6: БКБ режет урон обычных атак на 72% */
   }
   const tribuShield = target.buffs && target.buffs.find(buff=>buff.type==='tribuShield');
-  if(tribuShield && source && source.team !== target.team) amount *= 0.70;
+  if(tribuShield && source && source.team !== target.team) amount *= Math.max(0, 1 - (tribuShield.val || 0.30)); /* 0.10.6.1: щит блокирует 65% (val=0.65) */
   if(source && source.attack && source.source && source.source.buffs){
     const shardBlade = source.source.buffs.find(buff => buff.type === 'shardBlade');
     if(shardBlade){
@@ -2784,7 +3160,7 @@ function applyDamage(target, amount, source){
   if(sourceHero && hasScepterSkillBoost(sourceHero) && !(source && source.attack)) amount *= 1.2;
   if(sourceHero && source && source.attack && sourceHero.def){
     if(sourceHero.def.id === 'mageHunter' && sourceHero.skills && sourceHero.skills[0] && sourceHero.skills[0].level > 0 && target.type === 'hero'){
-      const burn = 24 + sourceHero.level * 7;
+      const burn = (24 + sourceHero.level * 7) * 1.12; /* 0.10.6.1: +12% */
       target.mp = Math.max(0, (target.mp || 0) - burn);
       spawnParticles(target.x, target.y, '#c56cff', 7, 0.45);
       fxRing(target.x, target.y, 28, '#c56cff', 0.18);
@@ -3171,6 +3547,16 @@ function addText(x,y,str,color,life,size){
   if(texts.length > 180) texts.splice(0, texts.length - 180);
   texts.push({x,y,str,color,life:life||0.9,t:0,size:size||14});
 }
+/* ---- пул частиц: объекты не создаются заново на каждый взрыв, мёртвые возвращаются в пул ---- */
+const PARTICLE_POOL = new Engine.Pool(
+  () => ({x:0,y:0,vx:0,vy:0,color:'#fff',size:1,t:0,life:1,gravity:0,drag:0.9,spark:false,dust:false,bubble:false,blade:false,angle:0,_pooled:true}),
+  p => { p.t = 0; p.spark = false; p.dust = false; p.bubble = false; p.blade = false; p.angle = 0; },
+  2400);
+function acquireParticle(x,y,vx,vy,color,size,life,gravity,drag,spark){
+  const p = PARTICLE_POOL.acquire();
+  p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.color = color; p.size = size; p.life = life; p.gravity = gravity; p.drag = drag; p.spark = spark;
+  return p;
+}
 function spawnParticles(x,y,color,count=16,spread=1){
   if(perfLite()){ count = Math.ceil(count*0.25); if(count <= 0) return; }
   else if(GFX.particles < 2){ count = Math.ceil(count * (GFX.particles === 0 ? 0.45 : 0.75)); }
@@ -3178,11 +3564,8 @@ function spawnParticles(x,y,color,count=16,spread=1){
   for(let i=0;i<count;i++){
     const angle = Math.random()*Math.PI*2;
     const speed = rnd(55, 260)*spread;
-    particles.push({
-      x, y, vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed,
-      color, size:rnd(2,6), t:0, life:rnd(0.35,0.9),
-      gravity:rnd(12,70), drag:rnd(0.86,0.96), spark:Math.random()<0.42
-    });
+    particles.push(acquireParticle(x, y, Math.cos(angle)*speed, Math.sin(angle)*speed,
+      color, rnd(2,6), rnd(0.35,0.9), rnd(12,70), rnd(0.86,0.96), Math.random()<0.42));
   }
 }
 function spawnFootstepDust(x,y,color){
@@ -3192,12 +3575,9 @@ function spawnFootstepDust(x,y,color){
   for(let i=0;i<n;i++){
     const angle = Math.random()*Math.PI*2;
     const speed = rnd(6,26);
-    particles.push({
-      x:x+rnd(-3,3), y:y+rnd(-2,2),
-      vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed - rnd(4,12),
-      color, size:rnd(1.6,3.4), t:0, life:rnd(0.28,0.5),
-      gravity:rnd(26,55), drag:0.9, spark:false, dust:true
-    });
+    const dp = acquireParticle(x+rnd(-3,3), y+rnd(-2,2), Math.cos(angle)*speed, Math.sin(angle)*speed - rnd(4,12),
+      color, rnd(1.6,3.4), rnd(0.28,0.5), rnd(26,55), 0.9, false);
+    dp.dust = true; particles.push(dp);
   }
 }
 /* 0.9.5: синие пузырьки Вирсуди (Сларк) — шлейф при ходьбе и редкие пузырьки в покое */
@@ -3397,7 +3777,7 @@ const ATK_STYLE = {
   /* ranged: magic — световые снаряды, bullet — трассеры */
   pyro:{r:'magic',kind:'fire'}, arcady:{r:'bullet'}, grisha:{r:'magic',kind:'rainbow'}, golly:{r:'magic',kind:'water'},
   illusionist:{r:'magic',kind:'phantom'}, shadow:{r:'magic',kind:'fire'}, mo3gi:{r:'magic',kind:'poison'},
-  tribupainer:{r:'bullet'}, chip:{r:'magic',kind:'spark'}, sniper:{r:'bullet',long:true}, vaspassir:{r:'magic',kind:'poison'}, olex:{r:'magic',kind:'spark'},
+  tribupainer:{r:'bullet'}, chip:{r:'magic',kind:'spark'}, sniper:{r:'bullet',long:true}, vaspassir:{r:'magic',kind:'poison'}, olex:{r:'magic',kind:'spark'}, sensed:{r:'bullet'},
   /* melee */
   warlord:{m:'slash',w:1.0}, juggernaut:{m:'slash',w:1.15}, savely:{m:'slash',w:0.95}, exileKnight:{m:'slash',w:0.9},
   dawnMaiden:{m:'slash',w:1.0}, sasych:{m:'claw'}, juvsyut:{m:'claw'}, malit:{m:'claw'}, regina:{m:'claw'},
@@ -3974,7 +4354,7 @@ function performInventoryItemActivation(hero, index){
   if(item.id === 'bkb'){
     if(item.cooldown > 0){ flashMsg(hero, 'БКБ на КД ' + Math.ceil(item.cooldown) + 'с'); return false; }
     item.activeTimer = 10;
-    item.cooldown = 50;
+    item.cooldown = 25; /* 0.10.6: было 50 */
     hero.stunTimer = 0;
     hero.bkbActive = 10;
     addText(hero.x, hero.y - 56, 'БКБ АКТИВИРОВАН', '#f0c36a', 1.0, 16);
@@ -4775,6 +5155,7 @@ class Unit {
   getAttackRange(){
     let range=this.atkRange;
     if(this.inventory && this.inventory.some(i => i && i.id === 'brainEye')) range+=SHOP_ITEMS.brainEye.attackRange;
+    if(this.def && this.def.id === 'sensed' && this.skills && this.skills[0] && this.skills[0].level > 0) range += 85;
     if(this.def && this.def.id === 'sniper' && this.skills && this.skills[2] && this.skills[2].level > 0){
       const takeAimLevel=this.skills[2].level;
       range += 40 + takeAimLevel * 14;
@@ -4784,7 +5165,7 @@ class Unit {
     return range;
   }
   getDamage(){ let d=this.dmg+newItemStat(this,'damage'); if(this.inventory && this.inventory.some(i => i && i.id === 'fangs')) d+=SHOP_ITEMS.fangs.damage; if(this.inventory && this.inventory.some(i => i && i.id === 'pt')) d+=SHOP_ITEMS.pt.damage; if(this.inventory && this.inventory.some(i => i && i.id === 'ilyaHair')) d+=SHOP_ITEMS.ilyaHair.damage; if(this.inventory && this.inventory.some(i => i && i.id === 'hatchet')) d+=SHOP_ITEMS.hatchet.damage; if(this.inventory && this.inventory.some(i => i && i.id === 'kinglandia')) d+=SHOP_ITEMS.kinglandia.damage; if(this.inventory && this.inventory.some(i => i && i.id === 'semenHead')) d+=SHOP_ITEMS.semenHead.damage; if(this.inventory && this.inventory.some(i => i && i.id === 'stormbringer')) d+=SHOP_ITEMS.stormbringer.damage; if(this.inventory && this.inventory.some(i => i && i.id === 'dianaPants')) d+=SHOP_ITEMS.dianaPants.damage; const aghanimHead=this.inventory && this.inventory.find(i => i && i.id === 'aghanimHead'); if(aghanimHead && aghanimHead.activeTimer>0) d+=180; const arcadiaScar=this.inventory && this.inventory.find(i => i && i.id === 'arcadiaScar'); if(arcadiaScar && arcadiaScar.activeTimer>0) d+=SHOP_ITEMS.arcadiaScar.damage; const gur=this.inventory && this.inventory.find(i => i && i.id === 'gur'); if(gur && gur.activeTimer>0) d+=SHOP_ITEMS.gur.damage; for(const b of this.buffs) if(b.type === 'dmg') d+=b.val; const agility=this.buffs.reduce((sum,b)=>sum+(b.type==='virsudiAgility'?b.val:0),0); const drained=this.buffs.reduce((sum,b)=>sum+(b.type==='virsudiAttrLoss'?b.val:0),0); d=Math.max(1,d+agility-drained); if(this.buffs.some(b=>b.type==='doubleDamage')) d*=2; const exileRage=this.buffs.find(b=>b.type==='exileRage'); if(exileRage) d*=1+exileRage.val; const lateAttackGrowth=this.def && this.def.lateAttackGrowth ? 1+Math.max(0,this.level-10)*this.def.lateAttackGrowth : 1; return d*this.damageMultiplier*attackLevelDamageMult(this.level)*lateAttackGrowth; }
-  getAttackTime(){ let m=1+newItemStat(this,'attackSpeedBonus'); if(this.inventory && this.inventory.some(i => i && i.id === 'pt')) m+=SHOP_ITEMS.pt.attackSpeedBonus; if(this.inventory && this.inventory.some(i => i && i.id === 'stormbringer')) m+=SHOP_ITEMS.stormbringer.attackSpeedBonus; const munition=this.inventory && this.inventory.find(i => i && i.id === 'munition'); if(munition && munition.activeTimer>0) m+=SHOP_ITEMS.munition.attackSpeed; const arcadiaScar=this.inventory && this.inventory.find(i => i && i.id === 'arcadiaScar'); if(arcadiaScar && arcadiaScar.activeTimer>0) m+=SHOP_ITEMS.arcadiaScar.attackSpeed; const gur=this.inventory && this.inventory.find(i => i && i.id === 'gur'); if(gur && gur.activeTimer>0) m+=SHOP_ITEMS.gur.attackSpeed; if(this.def && this.def.id === 'arcady' && this.skills && this.skills[2]) m+=this.skills[2].level*0.25; if(this.def && this.def.id === 'malit' && this.skills && this.skills[1] && this.skills[1].level>0) m+=0.18; if(this.def && this.def.id === 'vaspassir' && this.skills && this.skills[0]) m+=this.skills[0].level*0.20*VASP_BOOST; const aghanimHead=this.inventory && this.inventory.find(i => i && i.id === 'aghanimHead'); if(aghanimHead && aghanimHead.activeTimer>0) m+=1.8; for(const b of this.buffs) if(b.type === 'as') m+=b.val; const bloodrage=this.buffs.find(b => b.type === 'bloodrage'); if(bloodrage) m+=bloodrage.val; const agility=this.buffs.reduce((sum,b)=>sum+(b.type==='virsudiAgility'?b.val:0),0); const drained=this.buffs.reduce((sum,b)=>sum+(b.type==='virsudiAttrLoss'?b.val:0),0); m+=agility*0.01-drained*0.01; m+=this.getThirst()*0.5; return this.atkTime/Math.max(0.2,m); }
+  getAttackTime(){ let m=1+newItemStat(this,'attackSpeedBonus'); if(this.inventory && this.inventory.some(i => i && i.id === 'pt')) m+=SHOP_ITEMS.pt.attackSpeedBonus; if(this.inventory && this.inventory.some(i => i && i.id === 'stormbringer')) m+=SHOP_ITEMS.stormbringer.attackSpeedBonus; const munition=this.inventory && this.inventory.find(i => i && i.id === 'munition'); if(munition && munition.activeTimer>0) m+=SHOP_ITEMS.munition.attackSpeed; const arcadiaScar=this.inventory && this.inventory.find(i => i && i.id === 'arcadiaScar'); if(arcadiaScar && arcadiaScar.activeTimer>0) m+=SHOP_ITEMS.arcadiaScar.attackSpeed; const gur=this.inventory && this.inventory.find(i => i && i.id === 'gur'); if(gur && gur.activeTimer>0) m+=SHOP_ITEMS.gur.attackSpeed; if(this.def && this.def.id === 'arcady' && this.skills && this.skills[2]) m+=this.skills[2].level*0.25; if(this.def && this.def.id === 'malit' && this.skills && this.skills[1] && this.skills[1].level>0) m+=0.18; if(this.def && this.def.id === 'vaspassir' && this.skills && this.skills[0]) m+=this.skills[0].level*0.20*VASP_BOOST*VASP_FEVER_BOOST; if(this.def && this.def.id === 'sensed' && this.skills && this.skills[0] && this.skills[0].level>0) m+=1.55; /* 0.10.6.6: +85 -> +155 */ const aghanimHead=this.inventory && this.inventory.find(i => i && i.id === 'aghanimHead'); if(aghanimHead && aghanimHead.activeTimer>0) m+=1.8; for(const b of this.buffs) if(b.type === 'as') m+=b.val; const bloodrage=this.buffs.find(b => b.type === 'bloodrage'); if(bloodrage) m+=bloodrage.val; const agility=this.buffs.reduce((sum,b)=>sum+(b.type==='virsudiAgility'?b.val:0),0); const drained=this.buffs.reduce((sum,b)=>sum+(b.type==='virsudiAttrLoss'?b.val:0),0); m+=agility*0.01-drained*0.01; m+=this.getThirst()*0.5; if(this.buffs.some(b=>b.id==='senseUlt')) m*=3; /* 0.10.6.7: x4 -> x3 */ return this.atkTime/Math.max(0.2,m); }
   getSpeed(){
     let speed=this.speed+newItemStat(this,'speed');
     const galeB=this.inventory&&this.inventory.find(item=>item&&item.id==='galeBoots');
@@ -4985,9 +5366,10 @@ class Unit {
     const t=this.attackTarget;
     if(!t||t.dead){ this.attackTarget=null; return; }
     if(this.stunTimer>0 || this.windTimer>0 || this.virsudiJump) return;
-    if((this.type==='tower' || this.type==='creep') && hasTreeCover(this,t)) return;
     const d=Math.hypot(t.x-this.x, t.y-this.y);
+    /* 0.10.7.1: линия видимости нужна только когда цель в радиусе атаки — раньше считалась каждый кадр и для далёких целей */
     if(d <= this.getAttackRange() + t.radius){
+      if((this.type==='tower' || this.type==='creep') && hasTreeCover(this,t)) return;
       if(this.atkCd<=0){
         this.atkCd = this.getAttackTime() * (this.attackSlowT > 0 ? 1 + (this.attackSlow || 0.35) : 1);
         this.facing = Math.atan2(t.y-this.y, t.x-this.x);
@@ -5036,8 +5418,9 @@ class Unit {
             (this.def && this.def.id === 'sniper' ? '#ffe0a0' : (this.def && this.def.id === 'vaspassir' ? '#8dff5a' :
             (this.def && this.def.id === 'shadow' ? (baseSkin(this.skinId) === 'shadowVoid' ? '#b06bff' : '#ff5a1f') :
             (this.team===0 ? '#a8ffb0' : '#ffb0a8'))));
-          const projectile=spawnProjectile(this.x, this.y, t, shotDamage, shotSource, 1100,
-            shotColor, this.def && this.def.id === 'sniper' ? 8 : (this.def && this.def.id === 'arcady' ? 10 : (this.def && this.def.id === 'shadow' ? 10 : 7)));
+          const isProkShot = !!(this.def && this.def.id === 'prok'); /* 0.10.6.9: Прок — медленный тяжёлый снаряд */
+          const projectile=spawnProjectile(this.x, this.y, t, shotDamage, shotSource, isProkShot ? 560 : 1100,
+            isProkShot ? '#ffb13b' : shotColor, isProkShot ? 14 : (this.def && this.def.id === 'sniper' ? 8 : (this.def && this.def.id === 'arcady' ? 10 : (this.def && this.def.id === 'shadow' ? 10 : 7))));
           if(this.summonKind==='vaspCopy'){ projectile.vaspCopy=this; projectile.color=this.vaspOnHit==='chain'?'#9fc0ff':(this.vaspOnHit==='poison'?'#d9a0ff':(this.vaspOnHit==='stun'?'#fff06a':'#8fe8ff')); }
           if(infernoShot){
             projectile.inferno=true;
@@ -5209,30 +5592,47 @@ class Creep extends Unit {
   updateAI(dt){
     if(!this.attackTarget || !this.attackTarget.alive || this.attackTarget.team === 2 ||
        this.distTo(this.attackTarget) > this.aggroRange+150){
-      this.attackTarget = this.findTarget();
+      /* 0.10.8: крип без цели ищет её раз в ~0.1 с (со сдвигом по крипам), а не каждый кадр.
+         Если цель только что потеряна — ищем сразу, реакция в бою не меняется. */
+      const lost = !!this.attackTarget;
+      this.searchCd = (this.searchCd || 0) - dt;
+      if(lost || this.searchCd <= 0){
+        this.attackTarget = this.findTarget();
+        this.searchCd = 0.08 + Math.random()*0.05;
+      }
     }
     if(!this.attackTarget){
       const wp = this.path[this.wpIdx];
+      const mt = this._mt || (this._mt = {x:0, y:0});   /* переиспользуем объект — меньше мусора для GC */
       if(wp){
         const tx=wp.x+this.offX*0.6, ty=wp.y+this.offY*0.6;
-        if(Math.hypot(tx-this.x, ty-this.y) < 110){
+        const dx=tx-this.x, dy=ty-this.y;
+        if(dx*dx+dy*dy < 110*110){
           this.wpIdx += this.dir;
           this.wpIdx = clamp(this.wpIdx,0,this.path.length-1);
         }
-        this.moveTarget = {x:tx, y:ty};
+        mt.x = tx; mt.y = ty;
       } else {
-        this.moveTarget = {x:BASES[1-this.team].x, y:BASES[1-this.team].y};
+        mt.x = BASES[1-this.team].x; mt.y = BASES[1-this.team].y;
       }
+      this.moveTarget = mt;
     } else this.moveTarget=null;
   }
   findTarget(){
     let best=null, bd=this.aggroRange;
+    const sx=this.x, sy=this.y;
     for(const o of units){
       // Лайновые крипы не вмешиваются в нейтральные лагеря.
       if(o.team===this.team||o.team===2||o.dead) continue;
+      /* 0.10.7.1: сначала дешёвая проверка дистанции, и только для кандидата, который реально ближе текущего лучшего, —
+         дорогая проверка линии через деревья (раньше LOS считался для КАЖДОГО юнита карты). Итог тот же. */
+      const dx=o.x-sx, dy=o.y-sy, lim=bd+o.radius;
+      const d2=dx*dx+dy*dy;
+      if(!(d2<lim*lim)) continue;
+      const d = Math.sqrt(d2) - o.radius;
+      if(!(d<bd)) continue;
       if(hasTreeCover(this,o)) continue;
-      const d = Math.hypot(o.x-this.x, o.y-this.y) - o.radius;
-      if(d<bd){ bd=d; best=o; }
+      bd=d; best=o;
     }
     return best;
   }
@@ -5453,10 +5853,52 @@ function pointSegmentDistance(px, py, ax, ay, bx, by){
   return Math.hypot(px-(ax+dx*t), py-(ay+dy*t));
 }
 
+/* ===== 0.10.7.1: СЕТКА ДЕРЕВЬЕВ =====
+   Раньше canMoveTo / resolveTreeOverlap / hasTreeCover перебирали ВСЕ деревья (≈370) на каждый вызов, а hasTreeCover
+   вызывается тысячами раз за кадр (поиск цели каждым крипом по каждому юниту + проверка линии при каждой атаке) —
+   это и было ~95% времени update(). Теперь деревья лежат в равномерной сетке (CSR-массивы), и проверка смотрит
+   только на клетки рядом с точкой/отрезком. Результат тот же, что у полного перебора (радиус клетки учитывает
+   максимальный радиус дерева). Сетка пересобирается сама, если массив trees заменили или изменили длину (рубка деревьев). */
+const TG = {cell:128, inv:1/128, cols:0, start:null, items:null, tx:null, ty:null, tr:null, src:null, n:-1, maxR:24};
+function treeGridEnsure(){
+  if(TG.src === trees && TG.n === trees.length) return;
+  const n = trees.length, cols = Math.ceil(WORLD * TG.inv) + 1, cells = cols * cols, inv = TG.inv;
+  const start = new Int32Array(cells + 1), cellOf = new Int32Array(n);
+  const tx = new Float64Array(n), ty = new Float64Array(n), tr = new Float64Array(n);
+  let maxR = 0;
+  for(let i = 0; i < n; i++){
+    const t = trees[i];
+    tx[i] = t.x; ty[i] = t.y; tr[i] = t.radius; if(t.radius > maxR) maxR = t.radius;
+    let cx = Math.floor(t.x * inv), cy = Math.floor(t.y * inv);
+    cx = cx < 0 ? 0 : (cx >= cols ? cols - 1 : cx); cy = cy < 0 ? 0 : (cy >= cols ? cols - 1 : cy);
+    const c = cy * cols + cx; cellOf[i] = c; start[c + 1]++;
+  }
+  for(let c = 0; c < cells; c++) start[c + 1] += start[c];
+  const fill = start.slice(0, cells), items = new Int32Array(n);
+  for(let i = 0; i < n; i++) items[fill[cellOf[i]]++] = i;
+  TG.cols = cols; TG.start = start; TG.items = items; TG.tx = tx; TG.ty = ty; TG.tr = tr; TG.src = trees; TG.n = n; TG.maxR = maxR;
+}
+
 function canMoveTo(x, y, radius, ignoreTrees=false){
   if(baseWallBlocked(x, y, radius)) return false;
   if(ignoreTrees) return true;
-  for(const tree of trees) if(Math.hypot(tree.x-x, tree.y-y) < tree.radius + radius + 4) return false;
+  treeGridEnsure();
+  {
+    const cols = TG.cols, inv = TG.inv, start = TG.start, items = TG.items, tx = TG.tx, ty = TG.ty, tr = TG.tr;
+    const reach = TG.maxR + radius + 4;
+    let x0 = Math.floor((x - reach) * inv), x1 = Math.floor((x + reach) * inv);
+    let y0 = Math.floor((y - reach) * inv), y1 = Math.floor((y + reach) * inv);
+    if(x0 < 0) x0 = 0; if(y0 < 0) y0 = 0; if(x1 >= cols) x1 = cols - 1; if(y1 >= cols) y1 = cols - 1;
+    for(let cy = y0; cy <= y1; cy++){
+      for(let cx = x0; cx <= x1; cx++){
+        const c = cy * cols + cx;
+        for(let k = start[c], e = start[c + 1]; k < e; k++){
+          const i = items[k], dx = tx[i] - x, dy = ty[i] - y, lim = tr[i] + radius + 4;
+          if(dx * dx + dy * dy < lim * lim) return false;
+        }
+      }
+    }
+  }
   for(const wall of walls){
     if(!wall.blocking) continue;
     const ux=Math.cos(wall.angle), uy=Math.sin(wall.angle);
@@ -5473,15 +5915,26 @@ function canMoveTo(x, y, radius, ignoreTrees=false){
    так что застрять навсегда уже не получится, даже в самой тесной щели. */
 function resolveTreeOverlap(unit, dt){
   let pushX=0, pushY=0, overlapped=false;
-  for(const tree of trees){
-    const dx=unit.x-tree.x, dy=unit.y-tree.y;
-    const dist=Math.hypot(dx,dy);
-    const minDist=tree.radius+unit.radius+4;
-    if(dist<minDist){
-      overlapped=true;
-      const depth=minDist-dist;
-      if(dist>0.001){ pushX+=(dx/dist)*depth; pushY+=(dy/dist)*depth; }
-      else { pushX+=(Math.random()-0.5)*depth; pushY+=(Math.random()-0.5)*depth; }
+  treeGridEnsure();
+  {
+    const cols = TG.cols, inv = TG.inv, start = TG.start, items = TG.items, tx = TG.tx, ty = TG.ty, tr = TG.tr;
+    const ux = unit.x, uy = unit.y, reach = TG.maxR + unit.radius + 4;
+    let x0 = Math.floor((ux - reach) * inv), x1 = Math.floor((ux + reach) * inv);
+    let y0 = Math.floor((uy - reach) * inv), y1 = Math.floor((uy + reach) * inv);
+    if(x0 < 0) x0 = 0; if(y0 < 0) y0 = 0; if(x1 >= cols) x1 = cols - 1; if(y1 >= cols) y1 = cols - 1;
+    for(let cy = y0; cy <= y1; cy++){
+      for(let cx = x0; cx <= x1; cx++){
+        const c = cy * cols + cx;
+        for(let k = start[c], e = start[c + 1]; k < e; k++){
+          const i = items[k], dx = ux - tx[i], dy = uy - ty[i], minDist = tr[i] + unit.radius + 4;
+          if(dx * dx + dy * dy >= minDist * minDist) continue;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          overlapped = true;
+          const depth = minDist - dist;
+          if(dist > 0.001){ pushX += (dx / dist) * depth; pushY += (dy / dist) * depth; }
+          else { pushX += (Math.random() - 0.5) * depth; pushY += (Math.random() - 0.5) * depth; }
+        }
+      }
     }
   }
   if(!overlapped) return false;
@@ -5502,8 +5955,24 @@ function isHiddenFrom(target, viewerTeam){
 function hasTreeCover(attacker, target){
   if(!attacker || !target) return false;
   if(isHiddenFrom(target, attacker.team)) return true;
-  for(const tree of trees){
-    if(pointSegmentDistance(tree.x,tree.y,attacker.x,attacker.y,target.x,target.y) < tree.radius + 8) return true;
+  treeGridEnsure();
+  const cols = TG.cols, inv = TG.inv, start = TG.start, items = TG.items, tx = TG.tx, ty = TG.ty, tr = TG.tr;
+  const ax = attacker.x, ay = attacker.y, bx = target.x, by = target.y, reach = TG.maxR + 8;
+  let x0 = Math.floor((Math.min(ax, bx) - reach) * inv), x1 = Math.floor((Math.max(ax, bx) + reach) * inv);
+  let y0 = Math.floor((Math.min(ay, by) - reach) * inv), y1 = Math.floor((Math.max(ay, by) + reach) * inv);
+  if(x0 < 0) x0 = 0; if(y0 < 0) y0 = 0; if(x1 >= cols) x1 = cols - 1; if(y1 >= cols) y1 = cols - 1;
+  const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1;
+  for(let cy = y0; cy <= y1; cy++){
+    for(let cx = x0; cx <= x1; cx++){
+      const c = cy * cols + cx;
+      for(let k = start[c], e = start[c + 1]; k < e; k++){
+        const i = items[k], px = tx[i], py = ty[i];
+        let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+        t = t < 0 ? 0 : (t > 1 ? 1 : t);
+        const qx = px - (ax + dx * t), qy = py - (ay + dy * t), lim = tr[i] + 8;
+        if(qx * qx + qy * qy < lim * lim) return true;
+      }
+    }
   }
   return false;
 }
@@ -5731,6 +6200,9 @@ function spawnGollyGolems(hero){
 /* === 0.8.8 Васпассир: копии, яд, оглушение, цепная молния === */
 /* 0.9.9.0.1: Васпассир сильнее на 12% — урон, яд, длительность оглушения, здоровье и урон копий, скорость атаки */
 const VASP_BOOST = 1.12;
+/* 0.10.6.1: Лихорадка сильнее на 40%, Двойники и Шабаш — на 15% */
+const VASP_FEVER_BOOST = 1.40;
+const VASP_COPY_BOOST = 1.15;
 function vaspApplyPoison(target, source, dps, time){
   if(!target || target.dead || isBuilding(target)) return;
   target.buffs = target.buffs.filter(b => b.type !== 'vaspPoison');
@@ -5763,11 +6235,11 @@ function vaspCopyHit(copy, t){
   if(!t || t.dead) return;
   const lvl=copy.vaspLvl||1;
   if(copy.vaspOnHit==='stun'){
-    if((copy.vaspIcd.get(t)||0) <= gameTime){ copy.vaspIcd.set(t,gameTime+3); vaspStun(t,(0.8+lvl*0.15)*VASP_BOOST); fxRing(t.x,t.y,50,'#fff06a',0.3); }
+    if((copy.vaspIcd.get(t)||0) <= gameTime){ copy.vaspIcd.set(t,gameTime+3); vaspStun(t,(0.8+lvl*0.15)*VASP_BOOST*(copy.vaspPower||1)); fxRing(t.x,t.y,50,'#fff06a',0.3); }
   } else if(copy.vaspOnHit==='poison'){
-    vaspApplyPoison(t,copy.owner,(8+lvl*5)*VASP_BOOST/3,4);
+    vaspApplyPoison(t,copy.owner,(8+lvl*5)*VASP_BOOST*(copy.vaspPower||1)/3,4);
   } else if(copy.vaspOnHit==='chain'){
-    vaspChainLightning(copy,t,(copy.dmg*0.6+20*lvl*VASP_BOOST)/3,3);
+    vaspChainLightning(copy,t,(copy.dmg*0.6+20*lvl*VASP_BOOST*(copy.vaspPower||1))/3,3);
   }
 }
 function vaspSpawnCopy(hero, variantId, o){
@@ -5777,11 +6249,65 @@ function vaspSpawnCopy(hero, variantId, o){
     kind:'vaspCopy', life:o.life||14, hp:o.hp, dmg:o.dmg, radius:Math.max(16,hero.radius*0.9), speed:hero.getSpeed()*1.05,
     atkRange:o.melee?150:520, atkTime:Math.max(0.55,hero.getAttackTime()), armor:hero.getArmor(), copyColor:hero.def.color, copyDef:def
   });
-  c.vaspOnHit=o.onHit||null; c.vaspLvl=o.lvl||1; c.vaspIcd=new Map(); c.vaspVariant=variantId; c.vaspMelee=!!o.melee;
+  c.vaspOnHit=o.onHit||null; c.vaspPower=o.power||1; c.vaspLvl=o.lvl||1; c.vaspIcd=new Map(); c.vaspVariant=variantId; c.vaspMelee=!!o.melee;
   c.ranged=!o.melee;
   units.push(c);
   fxRing(c.x,c.y,50,'#d8ffb0',0.4);
   return c;
+}
+
+/* === 0.10.6.6: Робот-преследователь Сенсированной === */
+function senseRobotOf(hero){
+  return units.find(u => u.summonKind==='senseRobot' && u.owner===hero && !u.dead) || null;
+}
+function spawnSenseRobot(hero, lvl){
+  /* один робот за раз: новый вызов заменяет старого */
+  const old=senseRobotOf(hero); if(old) old.dead=true;
+  const angle=Number.isFinite(hero.facing)?hero.facing:0;
+  const life=8+lvl*2+(hasScepter(hero)?4:0);
+  const hp=350+lvl*190;
+  const dmg=32+lvl*30+hero.getDamage()*0.35;
+  const r=Math.max(20,hero.radius*1.05);
+  const robot=new TimedSummon(hero, clamp(hero.x+Math.cos(angle)*90,60,WORLD-60), clamp(hero.y+Math.sin(angle)*90,60,WORLD-60), {
+    kind:'senseRobot', life, hp, dmg, radius:r, speed:Math.max(190,hero.getSpeed()*1.35),
+    atkRange:105, atkTime:0.68, armor:4+lvl*2, copyColor:'#ffb347'
+  });
+  robot.senseRobot=true; robot.vision=1300; robot.senseLvl=lvl; robot.chaseTarget=null; robot.robotPulse=0;
+  robot.updateAI=function(dt){
+    this.life-=dt; this.robotPulse+=dt;
+    if(this.life<=0){ this.dead=true; fxRing(this.x,this.y,90,'#ffb347',0.5); spawnParticles(this.x,this.y,'#ffd27a',22,0.9); addText(this.x,this.y-70,'РОБОТ СЛОМАЛСЯ','#ffb347',0.9,14); return; }
+    /* цель: ближайший живой вражеский герой на всей карте; пока он жив и виден — преследуем его */
+    let t=this.chaseTarget;
+    if(!t || t.dead || t.team===this.team || isHiddenFrom(t,this.team)){
+      t=null; let best=Infinity;
+      for(const e of heroes){
+        if(e.dead || e.team===this.team || e.team===2 || isHiddenFrom(e,this.team)) continue;
+        const d=Math.hypot(e.x-this.x,e.y-this.y); if(d<best){ best=d; t=e; }
+      }
+      this.chaseTarget=t;
+    }
+    if(t){
+      this.attackTarget=t; this.moveTarget=null;
+      if(this.distTo(t)>this.atkRange+t.radius+10) this.moveTarget={x:t.x,y:t.y};
+    } else {
+      /* героев нет: бьём ближайшего врага рядом, иначе держимся у хозяйки */
+      let near=null,bd=650;
+      for(const u of units){
+        if(u.dead||u.team===this.team||u.team===2||isHiddenFrom(u,this.team)) continue;
+        const d=this.distTo(u); if(d<bd){ bd=d; near=u; }
+      }
+      if(near){ this.attackTarget=near; this.moveTarget=null; }
+      else {
+        this.attackTarget=null;
+        this.moveTarget=(Math.hypot(this.owner.x-this.x,this.owner.y-this.y)>170)?{x:this.owner.x,y:this.owner.y}:null;
+      }
+    }
+  };
+  units.push(robot);
+  fxRing(robot.x,robot.y,80,'#ffb347',0.6); fxRing(robot.x,robot.y,130,'#ff7a2a',0.45);
+  spawnParticles(robot.x,robot.y,'#ffd27a',26,1.0);
+  addText(hero.x,hero.y-80,'РОБОТ!','#ffb347',1.2,18);
+  return robot;
 }
 
 function spawnSteelCopies(hero){
@@ -6696,10 +7222,29 @@ function drawBallLightningOrb(u){
 }
 
 const SKILLS = {
-  mageHunterManaBurn: {name:'Выжигание маны',short:'Q',type:'self',passive:true,maxLevel:4,cd:[0,0,0,0,0],mana:[0,0,0,0,0],desc:'Пассивно сжигает ману врага каждой атакой.',cast(){}},
-  mageHunterBlink: {name:'Мерцание',short:'W',type:'point',maxLevel:4,cd:[0,12,10,8,6],mana:[0,60,70,80,90],range:780,desc:'Телепорт с фиолетовым следом. Увеличенная дальность и короткий КД.',cast(h,x,y){const ox=h.x,oy=h.y;h.x=clamp(x,60,WORLD-60);h.y=clamp(y,60,WORLD-60);h.moveTarget=null;fxBeam(ox,oy,h.x,h.y,'#d58cff',0.38);heroBurst(h,'#b65cff',80,30);playHeroSfx('blink');}},
+  mageHunterManaBurn: {name:'Выжигание маны',short:'Q',type:'self',passive:true,maxLevel:4,cd:[0,0,0,0,0],mana:[0,0,0,0,0],desc:'Пассивно сжигает ману вражеского героя каждой атакой: (24 + 7 за уровень героя) × 1,12 — усилено на 12%.',cast(){}},
+  mageHunterBlink: {name:'Мерцание',short:'W',type:'point',maxLevel:4,cd:[0,6,5,4,3],mana:[0,60,70,80,90],range:780,desc:'Телепорт с фиолетовым следом. Увеличенная дальность; перезарядка уменьшена вдвое: 6 / 5 / 4 / 3 секунды.',cast(h,x,y){const ox=h.x,oy=h.y;h.x=clamp(x,60,WORLD-60);h.y=clamp(y,60,WORLD-60);h.moveTarget=null;fxBeam(ox,oy,h.x,h.y,'#d58cff',0.38);heroBurst(h,'#b65cff',80,30);playHeroSfx('blink');}},
   mageHunterReflect: {name:'Щит отражения',short:'E',type:'self',maxLevel:4,cd:[0,21,18,15,12],mana:[0,90,105,120,135],desc:'Усиленный купол отражает магический урон.',cast(h,x,y,lvl){h.addBuff({type:'mageReflect',val:0.46+lvl*0.08,t:8});heroBurst(h,'#b47cff',120,34);playHeroSfx('shield');}},
-  mageHunterUlt: {name:'Пустой резерв',short:'R',type:'point',maxLevel:3,cd:[0,65,54,44],mana:[0,160,210,260],range:900,ult:true,desc:'Сжигает ману цели и наносит больше урона от её пустого резерва.',cast(h,x,y,lvl){const t=pickUnitAt(x,y);if(!t||t.team===h.team||t.dead||t.type!=='hero'){flashMsg(h,'Наведите на вражеского героя');return;}const missing=Math.max(0,t.maxMp-(t.mp||0));t.mp=0;const late=1+Math.max(0,h.level-10)*(h.def.lateSkillGrowth||0);applyDamage(t,missing*(0.48+lvl*0.11)*late,h);fxRing(t.x,t.y,150,'#c56cff',0.8);spawnParticles(t.x,t.y,'#efb0ff',48,1.4);playHeroSfx('mana');}},
+  mageHunterVoidPulse: {name:'Антимагический импульс',short:'T',type:'self',maxLevel:3,cd:[0,26,22,18],mana:[0,110,140,170],range:560,desc:'Пятая способность. Мощный импульс в радиусе 560: сжигает у каждого вражеского героя 35 / 50 / 65% его максимальной маны, наносит магический урон, равный 90% сожжённой маны, и запечатывает способности на 1,5 / 2 / 2,5 секунды.',cast(h,x,y,lvl){
+    const radius=560, burnPct=[0,0.35,0.5,0.65][lvl]||0.35, silence=[0,1.5,2,2.5][lvl]||1.5;
+    const late=1+Math.max(0,h.level-10)*(h.def.lateSkillGrowth||0);
+    let hit=0;
+    for(const u of units){
+      if(u.dead||u.team===h.team||u.team===2||u.type!=='hero'||isBuilding(u)) continue;
+      if(Math.hypot(u.x-h.x,u.y-h.y)>radius) continue;
+      const burned=Math.min(u.mp||0,(u.maxMp||0)*burnPct);
+      u.mp=Math.max(0,(u.mp||0)-burned);
+      u.silenceTimer=Math.max(u.silenceTimer||0,silence);
+      if(burned>0) applyDamage(u,burned*0.9*late,h);
+      fxBeam(h.x,h.y,u.x,u.y,'#d58cff',0.35); fxRing(u.x,u.y,90,'#c56cff',0.6); spawnParticles(u.x,u.y,'#efb0ff',26,1.2);
+      addText(u.x,u.y-70,'ПЕЧАТЬ','#e0b0ff',1.0,15);
+      hit++;
+    }
+    if(!hit){ flashMsg(h,'Нет вражеских героев рядом'); return false; }
+    fxRing(h.x,h.y,radius,'#b65cff',0.7); heroBurst(h,'#b65cff',120,34); playHeroSfx('mana');
+    return true;
+  }},
+  mageHunterUlt: {name:'Пустой резерв',short:'R',type:'point',maxLevel:3,cd:[0,65,54,44],mana:[0,160,210,260],range:900,ult:true,desc:'Сжигает ману цели и наносит больше урона от её пустого резерва. Урон усилен на 20%.',cast(h,x,y,lvl){const t=pickUnitAt(x,y);if(!t||t.team===h.team||t.dead||t.type!=='hero'){flashMsg(h,'Наведите на вражеского героя');return;}const missing=Math.max(0,t.maxMp-(t.mp||0));t.mp=0;const late=1+Math.max(0,h.level-10)*(h.def.lateSkillGrowth||0);applyDamage(t,missing*(0.48+lvl*0.11)*1.2*late,h); /* 0.10.6.1: +20% */fxRing(t.x,t.y,150,'#c56cff',0.8);spawnParticles(t.x,t.y,'#efb0ff',48,1.4);playHeroSfx('mana');}},
   dawnHammer: {name:'Разрушитель звёзд',short:'Q',type:'self',maxLevel:4,cd:[0,12,10,8,6],mana:[0,70,80,90,100],desc:'Размахивает усиленным солнечным молотом и оглушает врагов вокруг.',cast(h,x,y,lvl){const r=210+24*lvl;const damage=(190+100*lvl)*1.18;for(const u of units)if(!u.dead&&u.team!==h.team&&u.team!==2&&!isBuilding(u)&&Math.hypot(u.x-h.x,u.y-h.y)<=r+u.radius){applyDamage(u,damage,h);u.stunTimer=Math.max(u.stunTimer,0.8+lvl*0.15);}fxRing(h.x,h.y,r,'#ffd36b',0.65);spawnRadialBlades(h.x,h.y,r,'#fff0a8',24);playHeroSfx('hammer');}},
   dawnHammerThrow: {name:'Небесный молот',short:'W',type:'point',maxLevel:4,cd:[0,16,14,12,10],mana:[0,85,95,105,115],range:850,desc:'Запускает усиленный молот, оглушает цель и притягивает Рассветную деву к ней.',cast(h,x,y,lvl){const t=pickUnitAt(x,y);if(!t||t.team===h.team||t.dead||isBuilding(t)){flashMsg(h,'Наведите на врага');return;}fxBeam(h.x,h.y,t.x,t.y,'#ffd36b',0.35);spawnHammerTrail(t.x,t.y);t.stunTimer=Math.max(t.stunTimer,1.05+lvl*0.18);applyDamage(t,190+90*lvl,h);const d=Math.hypot(t.x-h.x,t.y-h.y)||1;h.x=clamp(t.x-(t.x-h.x)/d*95,60,WORLD-60);h.y=clamp(t.y-(t.y-h.y)/d*95,60,WORLD-60);playHeroSfx('hammer');}},
   dawnBlessing: {name:'Сияние',short:'E',type:'self',maxLevel:4,cd:[0,0,0,0,0],mana:[0,0,0,0,0],desc:'Пассивно немного сильнее лечит союзников после атак.',cast(){}},
@@ -6899,14 +7444,14 @@ const SKILLS = {
   arcadyDynamite: {
     name:'Динамит', short:'R', type:'point', maxLevel:3,
     cd:[0,55,48,42], mana:[0,180,220,260], range:1100, ult:true,
-    desc:'Запускает три динамита во врага. При попадании каждый взрывается и наносит до 425 урона.',
+    desc:'Запускает три динамита во врага. При попадании каждый взрывается и наносит до 850 урона (вдвое больше прежнего).',
     cast(h,x,y,lvl){
       const target=pickUnitAt(x,y);
       if(!target || target.team===h.team || target.dead || isBuilding(target)){ flashMsg(h,'Наведите на врага'); return; }
       const distance=Math.hypot(target.x-h.x,target.y-h.y)||1;
       const dirX=(target.x-h.x)/distance, dirY=(target.y-h.y)/distance;
       const sideX=-dirY, sideY=dirX;
-      const damage=[0,255,340,425][lvl];
+      const damage=[0,510,680,850][lvl]; /* 0.10.6.1: ульта усилена вдвое (было 255/340/425) */
       for(let i=0;i<3;i++){
         const offset=(i-1)*24;
         const projectile=spawnProjectile(h.x+sideX*offset,h.y+sideY*offset,target,abilityDamage(h,damage),h,620,'#ffbf5c',15);
@@ -7084,11 +7629,58 @@ const SKILLS = {
     }
   },
 
+  /* === СЕНСИРОВАННАЯ (0.10.6.5) === */
+  sensePassive: {
+    name:'Сенсированный прицел', short:'Q', type:'self', passive:true, maxLevel:1,
+    cd:[0,0], mana:[0,0],
+    desc:'Пассивно: +85 к дальности атаки и +155 к скорости атаки (усилено на +70).',
+    cast(){}
+  },
+  senseGrenade: {
+    name:'Граната', short:'W', type:'point', maxLevel:4,
+    cd:[0,12,11,10,9], mana:[0,60,70,80,90], range:750,
+    desc:'Бросает во врага гранату: цель получает 380 урона (было 600).',
+    cast(h,x,y,lvl){
+      const target=pickUnitAt(x,y);
+      if(!target || target.team===h.team || target.dead || isBuilding(target)){
+        flashMsg(h,'Наведите гранату на врага'); return false;
+      }
+      const pr=spawnProjectile(h.x,h.y,target,380,{team:h.team,source:h,trueDamage:true},820,'#9dff6a',13);
+      pr.senseGrenade=true; pr.life=2.5;
+      addText(h.x,h.y-80,'ГРАНАТА!','#9dff6a',1.1,17);
+      fxBeam(h.x,h.y,target.x,target.y,'#c8ff9a',0.2);
+      fxRing(h.x,h.y,60,'#9dff6a',0.35);
+      return true;
+    }
+  },
+  senseRobot: {
+    name:'Робот-преследователь', short:'E', type:'self', maxLevel:4,
+    cd:[0,26,24,22,20], mana:[0,110,120,130,140],
+    desc:'Призывает боевого робота. Он выбирает ближайшего вражеского героя, неотступно преследует его по карте и бьёт, нанося урон. Живёт 10/12/14/16 секунд (с Аганимом +4). Ослаблен в 0.10.6.7.',
+    cast(h,x,y,lvl){
+      spawnSenseRobot(h,lvl);
+      return true;
+    }
+  },
+  senseUlt: {
+    name:'Огненный шквал', short:'R', type:'self', maxLevel:3,
+    cd:[0,37.5,31,25], mana:[0,150,190,230], ult:true,
+    desc:'На 10 секунд скорость атаки увеличивается в 3 раза. Перезарядка уменьшена вдвое по сравнению с версией 0.10.6.5.',
+    cast(h,x,y,lvl){
+      h.buffs=h.buffs.filter(b=>b.id!=='senseUlt');
+      h.addBuff({type:'as',id:'senseUlt',t:(hasScepter(h)?15:10),val:0});
+      addText(h.x,h.y-82,'ОГНЕННЫЙ ШКВАЛ','#ffb347',1.3,19);
+      fxRing(h.x,h.y,130,'#ffb347',0.6);
+      fxRing(h.x,h.y,200,'#ff7a2a',0.8);
+      spawnParticles(h.x,h.y,'#ffd27a',34,1.0);
+    }
+  },
+
   /* === ВАСПАССИР (0.8.8) === */
   vaspPassive: {
     name:'Лихорадка', short:'Q', type:'self', passive:true, maxLevel:3,
     cd:[0,0,0,0], mana:[0,0,0,0],
-    desc:'Пассивно: +22,4 к скорости атаки за каждый уровень умения (до +67). Усилено на 12%.',
+    desc:'Пассивно: +31,4 к скорости атаки за каждый уровень умения (до +94). Усилено на 12%, а затем ещё на 40%.',
     cast(){}
   },
   vaspGrenades: {
@@ -7116,10 +7708,10 @@ const SKILLS = {
   vaspCopies: {
     name:'Двойники', short:'E', type:'self', maxLevel:4,
     cd:[0,45,40,35,30], mana:[0,120,130,140,150],
-    desc:'Создаёт 2 копии Васпассира: оранжевую — ближнего боя, и голубую — дальнего боя.',
+    desc:'Создаёт 2 копии Васпассира: оранжевую — ближнего боя, и голубую — дальнего боя. Здоровье и урон копий усилены на 15%.',
     cast(h,x,y,lvl){
       const life=14+lvl*2+(hasScepter(h)?4:0);
-      const hp=(300+lvl*140)*VASP_BOOST, dmg=h.getDamage()*(0.35+lvl*0.1)/3*VASP_BOOST;
+      const hp=(300+lvl*140)*VASP_BOOST*VASP_COPY_BOOST, dmg=h.getDamage()*(0.35+lvl*0.1)/3*VASP_BOOST*VASP_COPY_BOOST;
       vaspSpawnCopy(h,'vaspassirOrange',{melee:true,hp,dmg,life,angle:0});
       vaspSpawnCopy(h,'vaspassirCyan',{melee:false,hp:hp*0.75,dmg,life,angle:Math.PI});
       addText(h.x,h.y-80,'ДВОЙНИКИ','#ffb04a',1.3,17);
@@ -7129,14 +7721,14 @@ const SKILLS = {
   vaspUltimate: {
     name:'Шабаш Васпассиров', short:'R', type:'self', maxLevel:3, ult:true,
     cd:[0,110,95,80], mana:[0,200,260,320],
-    desc:'Призывает 6 копий: 2 оглушающих (жёлтые), 2 отравляющих (фиолетовые) и 2 бьющих молнией с цепочкой (синие).',
+    desc:'Призывает 6 копий: 2 оглушающих (жёлтые), 2 отравляющих (фиолетовые) и 2 бьющих молнией с цепочкой (синие). Здоровье, урон и эффекты копий усилены на 15%.',
     cast(h,x,y,lvl){
       const life=14+lvl*2;
-      const hp=(420+lvl*160)*VASP_BOOST, dmg=h.getDamage()*(0.45+lvl*0.1)/3*VASP_BOOST;
+      const hp=(420+lvl*160)*VASP_BOOST*VASP_COPY_BOOST, dmg=h.getDamage()*(0.45+lvl*0.1)/3*VASP_BOOST*VASP_COPY_BOOST;
       const plan=[['vaspassirYellow','stun'],['vaspassirYellow','stun'],['vaspassirPurple','poison'],['vaspassirPurple','poison'],['vaspassirBlue','chain'],['vaspassirBlue','chain']];
       if(hasScepter(h)){ plan.push(['vaspassirBlue','chain'],['vaspassirBlue','chain']); }
       plan.forEach((pl,i)=>{
-        vaspSpawnCopy(h,pl[0],{melee:i%2===0,hp,dmg,life,angle:i*Math.PI*2/plan.length,onHit:pl[1],lvl,radius:90});
+        vaspSpawnCopy(h,pl[0],{melee:i%2===0,hp,dmg,life,angle:i*Math.PI*2/plan.length,onHit:pl[1],lvl,radius:90,power:VASP_COPY_BOOST});
       });
       addText(h.x,h.y-90,'ШАБАШ ВАСПАССИРОВ','#d9a0ff',1.5,19);
       fxRing(h.x,h.y,220,'#d9a0ff',0.8); fxRing(h.x,h.y,140,'#fff06a',0.6);
@@ -8080,9 +8672,9 @@ Object.assign(SKILLS,YOSYP_SKILLS);
 
 const TRIBUPAINER_SKILLS = {
   tribuIncendiary: {name:'Поджигающие пули',short:'Q',type:'self',passive:false,maxLevel:4,toggle:true,freeWhen:h=>!!h.tribuIncendiaryOn,cd:[0,0,0,0,0],mana:[0,10,10,10,10],desc:'Переключатель без перезарядки: одно нажатие (10 маны) — дробовик постоянно стреляет огненными пулями, которые поджигают цель на 5–8 секунд; урон горения растёт с уровнем навыка. Повторное нажатие выключает огонь (бесплатно).',cast(h){ if(h.tribuIncendiaryOn){ h.tribuIncendiaryOn=false; addText(h.x,h.y-62,'ОГОНЬ ВЫКЛ.','#c9b8a8',0.9,15); fxRing(h.x,h.y,60,'#8a6a55',0.3); } else { h.tribuIncendiaryOn=true; addText(h.x,h.y-62,'ОГНЕННЫЕ ПУЛИ ВКЛ.','#ff8a3d',1.1,16); fxRing(h.x,h.y,78,'#ff5a24',0.45); } }},
-  tribuShield: {name:'Щит дробовика',short:'W',type:'self',maxLevel:4,cd:[0,3,3,3,3],mana:[0,45,50,55,60],desc:'Щит на 3 секунды блокирует 30% входящего урона.',cast(h,x,y,lvl){ h.buffs=h.buffs.filter(buff=>buff.type!=='tribuShield'); h.addBuff({type:'tribuShield',val:0.30,t:3}); addText(h.x,h.y-62,'ЩИТ: -30% УРОНА','#8be9fd',1.0,16); fxRing(h.x,h.y,88,'#8be9fd',0.5); }},
+  tribuShield: {name:'Щит дробовика',short:'W',type:'self',maxLevel:4,cd:[0,3,3,3,3],mana:[0,45,50,55,60],desc:'Щит на 6 секунд блокирует 65% входящего урона.',cast(h,x,y,lvl){ h.buffs=h.buffs.filter(buff=>buff.type!=='tribuShield'); h.addBuff({type:'tribuShield',val:0.65,t:6}); addText(h.x,h.y-62,'ЩИТ: -65% УРОНА','#8be9fd',1.0,16); fxRing(h.x,h.y,88,'#8be9fd',0.5); }},
   tribuInvisibility: {name:'Тихий охотник',short:'E',type:'self',maxLevel:4,cd:[0,24,21,18,15],mana:[0,60,70,80,90],desc:'Трибупейнер зарывается в землю на 10 секунд: враги его не видят и не могут выбрать целью. Эффект спадает при первом выстреле.',cast(h){ h.invisible=true; h.undetectable=true; h.tribuInvisibilityTimer=10; addText(h.x,h.y-62,'ЗАРЫЛСЯ В ЗЕМЛЮ','#d8b4ff',1.0,16); fxRing(h.x,h.y,82,'#8a6a45',0.45); spawnParticles(h.x,h.y,'#7a5a3a',30,1.1); }},
-  tribuExecution: {name:'Трибупейнерский взрыв',short:'R',type:'point',maxLevel:3,cd:[0,70,60,50],mana:[0,160,200,240],range:900,ult:true,desc:'Останавливает врага, наносит 1500 урона и отпускает его после взрыва.',cast(h,x,y,lvl){ const target=pickUnitAt(x,y); if(!target||target.team===h.team||target.dead||isBuilding(target)){ flashMsg(h,'Наведите на вражеского бойца'); return; } target.stunTimer=Math.max(target.stunTimer,1.2); applyDamage(target,1500,h); fxRing(target.x,target.y,185,'#ff7043',0.85); spawnParticles(target.x,target.y,'#ffd36b',70,1.8); addText(target.x,target.y-76,'ТРИБУПЕЙНЕРСКИЙ ВЗРЫВ','#ffd36b',1.3,17); }}
+  tribuExecution: {name:'Трибупейнерский взрыв',short:'R',type:'point',maxLevel:3,cd:[0,70,60,50],mana:[0,160,200,240],range:900,ult:true,desc:'Останавливает врага, наносит 3000 урона (вдвое больше прежнего) и отпускает его после взрыва.',cast(h,x,y,lvl){ const target=pickUnitAt(x,y); if(!target||target.team===h.team||target.dead||isBuilding(target)){ flashMsg(h,'Наведите на вражеского бойца'); return; } target.stunTimer=Math.max(target.stunTimer,1.2); applyDamage(target,3000,h); /* 0.10.6.1: было 1500 */ fxRing(target.x,target.y,185,'#ff7043',0.85); spawnParticles(target.x,target.y,'#ffd36b',70,1.8); addText(target.x,target.y-76,'ТРИБУПЕЙНЕРСКИЙ ВЗРЫВ','#ffd36b',1.3,17); }}
 };
 
 const MO3GI_SKILLS = {
@@ -8809,7 +9401,7 @@ const HERO_DEFS = [
     atkRange:150, atkTime:0.66, baseArmor:5, armorPerLvl:0.7,
     vision:1020, hpRegen:2.4, mpRegen:1.8,
     lateSkillGrowth:0.018, lateAttackGrowth:0.01,
-    skills:['mageHunterManaBurn','mageHunterBlink','mageHunterReflect','mageHunterUlt'], weapon:{type:'dualBlades',color:'#d58cff',size:1.25,followFacing:true}
+    skills:['mageHunterManaBurn','mageHunterBlink','mageHunterReflect','mageHunterUlt','mageHunterVoidPulse'], weapon:{type:'dualBlades',color:'#d58cff',size:1.25,followFacing:true}
   },
   {
     id:'regina', name:'Ригина', title:'Героиня яростного натиска',
@@ -8940,6 +9532,15 @@ const HERO_DEFS = [
     atkRange:520, atkTime:1.05, baseArmor:2, armorPerLvl:0.45,
     vision:1100, hpRegen:1.7, mpRegen:2.2,
     skills:['olexQ','olexW','olexE','olexR','olexT']
+  },
+  {
+    id:'sensed', name:'Сенсированная', title:'Девушка с пулемётом',
+    color:'#2f3a2c', color2:'#ffb347',
+    baseHp:600, hpPerLvl:70, baseMp:310, mpPerLvl:40,
+    baseDmg:60, dmgPerLvl:6, speed:165,
+    atkRange:420, atkTime:1.0, baseArmor:3, armorPerLvl:0.5,
+    vision:1150, hpRegen:1.8, mpRegen:2.3,
+    skills:['sensePassive','senseGrenade','senseRobot','senseUlt']
   }
 ];
 
@@ -8954,7 +9555,8 @@ const HERO_STAT_BALANCE = {
   chip:[760,90,58,3.3,1.03], savely:[970,116,80,3.4,0.94], juggernaut:[930,110,78,3,0.94],
   earthshaker:[880,116,78,4.2,0.98], sniper:[540,58,68,3.8,1.04], vaspassir:[560,64,62,3.4,1.04],
   virsudi:[690,84,66,6.5,1],
-  olex:[752,93,71,6.3,1]
+  olex:[752,93,71,6.3,1],
+  sensed:[600,72,60,6,1]
 };
 
 for(const def of HERO_DEFS){
@@ -9224,6 +9826,7 @@ class Hero extends Unit {
         applyDamage(this, bloodrage.hpDrain, {team:1-this.team});
       }
     }
+    pB('s_cd');
     for(const s of this.skills) if(s.cd > 0) s.cd -= dt;
     for(const key of Object.keys(this.spellCooldowns)){
       this.spellCooldowns[key] = Math.max(0, this.spellCooldowns[key] - dt);
@@ -9286,6 +9889,7 @@ class Hero extends Unit {
         }
       }
     }
+    pX();
     if(this.timurPillow > 0){
       const heal = Math.min(this.maxHp - this.hp, 60 * dt * healAmpOf(this));
       this.hp += heal;
@@ -10546,27 +11150,47 @@ function isUnitOnBotLane(unit, lane){
 }
 
 function getBotStructureObjective(h, lane){
+  /* 0.10.7.0: один проход вместо двух filter() + sort(); результат тот же — ближайшее доступное здание врага
+     (первое в порядке units при равенстве). Дорогой canDamageStructure зовём только для тех, кто ближе текущего лучшего. */
   const defendingTeam = 1 - h.team;
-  const enemyBuildings = units.filter(unit =>
-    !unit.dead && unit.team === defendingTeam && isBuilding(unit)
-  );
-  const candidates = enemyBuildings.filter(unit =>
-    canDamageStructure(unit, null, true) &&
-    (unit.type === 'ancient' || unit.lane === lane)
-  );
-  return candidates.sort((left,right) =>
-    Math.hypot(left.x-h.x,left.y-h.y) - Math.hypot(right.x-h.x,right.y-h.y)
-  )[0] || null;
+  let best = null, bd = Infinity;
+  for(let i = 0; i < units.length; i++){
+    const unit = units[i];
+    if(unit.dead || unit.team !== defendingTeam || !isBuilding(unit)) continue;
+    if(!(unit.type === 'ancient' || unit.lane === lane)) continue;
+    const dx = unit.x - h.x, dy = unit.y - h.y, d2 = dx*dx + dy*dy;
+    if(!(d2 < bd)) continue;
+    if(!canDamageStructure(unit, null, true)) continue;
+    best = unit; bd = d2;
+  }
+  return best;
+}
+
+/* живой нейтрал каждого лагеря (первый в порядке units): строится раз за update(); пересборка, если кэшированный уже умер */
+const CAMP_FIRST = [];
+let campTick = -1;
+function botCampUnit(ci){
+  let u = CAMP_FIRST[ci];
+  if(campTick !== AI_TICK || (u && u.dead)){
+    campTick = AI_TICK;
+    CAMP_FIRST.length = NEUTRAL_CAMPS.length;
+    for(let i = 0; i < CAMP_FIRST.length; i++) CAMP_FIRST[i] = null;
+    for(let i = 0; i < units.length; i++){
+      const n = units[i];
+      if(n.type === 'neutral' && !n.dead && n.campIndex >= 0 && n.campIndex < CAMP_FIRST.length && !CAMP_FIRST[n.campIndex]) CAMP_FIRST[n.campIndex] = n;
+    }
+    u = CAMP_FIRST[ci];
+  }
+  return u || null;
 }
 
 function updateBotFarm(h){
   const lane = gameTime >= MID_PUSH_TIME && h.midPushAssignment ? 0 : (Number.isInteger(h.assignedLane) ? h.assignedLane : 0);
   let bestCamp=null, bestScore=Infinity;
-  for(const camp of NEUTRAL_CAMPS){
+  for(let ci = 0; ci < NEUTRAL_CAMPS.length; ci++){
+    const camp = NEUTRAL_CAMPS[ci];
     const center=camp[0];
-    const campIndex = NEUTRAL_CAMPS.indexOf(camp);
-    const living=units.some(unit => unit.type==='neutral' && unit.campIndex === campIndex && !unit.dead);
-    if(!living) continue;
+    if(!botCampUnit(ci)) continue;
     const distance=Math.hypot(h.x-center.x,h.y-center.y);
     const laneOffset=laneDistanceToPoint(center.x,center.y,lane);
     const score=distance + laneOffset*0.45;
@@ -10574,7 +11198,7 @@ function updateBotFarm(h){
   }
   if(!bestCamp) return false;
   const campIndex=NEUTRAL_CAMPS.indexOf(bestCamp);
-  let target=units.find(unit => unit.type==='neutral' && unit.campIndex===campIndex && !unit.dead);
+  let target=botCampUnit(campIndex);
   if(!target) return false;
   h.laneState = 'jungle';
   h.attackTarget=target;
@@ -10692,19 +11316,29 @@ function botFightOdds(h, enemy){
 /* Ближайший видимый вражеский боец (раненых предпочитаем). */
 /* боты видят у клона здоровье оригинала */
 function botHpSrc(u){ return isIllusionClone(u) ? u.owner : u; }
+/* Хеш бойцов/клонов: строится раз за тик (update), запрос по радиусу вместо обхода всех юнитов для каждого бота */
+const HERO_HASH = new Engine.SpatialHash(256);
+function rebuildHeroHash(){
+  HERO_HASH.clear();
+  for(let i = 0; i < units.length; i++){
+    const u = units[i];
+    if(u && !u.dead && (u.type === 'hero' || isIllusionClone(u))) HERO_HASH.insert(u, u.x, u.y);
+  }
+}
 function botPickVisibleEnemy(h){
   let best = null, bestScore = Infinity;
   /* клоны Иллюзиониста для ботов неотличимы от настоящих бойцов (здоровье берётся у оригинала) — они путаются и тратят время на копии */
-  for(const u of units){
-    if(!u || u.dead || u.team === h.team || u.invulnerable || u.windTimer > 0 || isHiddenFrom(u, h.team)) continue;
+  const visit = (u) => {
+    if(!u || u.dead || u.team === h.team || u.invulnerable || u.windTimer > 0 || isHiddenFrom(u, h.team)) return;
     const clone = isIllusionClone(u);
-    if(!(clone || (u.type === 'hero' && !u.isIllusion))) continue;
+    if(!(clone || (u.type === 'hero' && !u.isIllusion))) return;
     const d = Math.hypot(u.x - h.x, u.y - h.y);
-    if(d > h.vision) continue;
+    if(d > h.vision) return;
     const src = clone ? u.owner : u;
     const score = d + (src.hp / Math.max(1, src.maxHp)) * 250;
     if(score < bestScore){ bestScore = score; best = u; }
-  }
+  };
+  HERO_HASH.query(h.x, h.y, h.vision + 80, visit);   /* +80 — запас на смещение юнитов за тик */
   return best;
 }
 
@@ -10884,6 +11518,87 @@ function botTacticalLayer(h){
   return res;
 }
 
+/* ===== 0.10.7.0: быстрые запросы для ИИ ботов =====
+   Раньше updateEnemyAI на каждом «думании» бота (раз в 0.18 с на бота) делал по 4–6 проходов units.filter().sort()
+   с Math.hypot для каждого юнита и вложенный units.some() внутри filter. Здесь — один проход без выделения массивов,
+   дешёвые проверки (мёртв/команда/дистанция в квадрате) идут первыми, дорогие (lane-дистанция, нужна ли «рядом союзник»)
+   — только для кандидатов, которые реально могут стать лучшими. Условия и выбор при равенстве (первый в порядке units,
+   как у стабильного sort) сохранены. */
+let AI_TICK = 0;   /* растёт на каждый вызов update() — ключ кэшей ИИ */
+const BOT_RANGE_ITEMS = ['aghanimHead','munition'];
+
+/* ближайший вражеский юнит заданного type в радиусе maxD; если laneMax>0 — только ближе laneMax к линии lane */
+function botNearestEnemyOfType(h, type, maxD, lane, laneMax){
+  let best = null, bd = Infinity;
+  const md2 = maxD * maxD, hx = h.x, hy = h.y, team = h.team;
+  for(let i = 0; i < units.length; i++){
+    const u = units[i];
+    if(u.type !== type || u.team === team || u.dead) continue;
+    const dx = u.x - hx, dy = u.y - hy, d2 = dx*dx + dy*dy;
+    if(!(d2 <= md2) || d2 >= bd) continue;
+    if(isHiddenFrom(u, team)) continue;
+    if(laneMax > 0 && !(laneDistanceToPoint(u.x, u.y, lane) < laneMax)) continue;
+    best = u; bd = d2;
+  }
+  return best;
+}
+
+/* есть ли живой союзный боец (type==='hero', не h) ближе 520 к (x,y): через HERO_HASH вместо units.some().
+   Хеш строится в начале каждого update(); +80 — запас на смещение за тик (как в botPickVisibleEnemy). */
+let _allyNear = false, _allyH = null, _allyX = 0, _allyY = 0;
+function _allyProbe(a){
+  if(_allyNear) return;
+  if(a.type === 'hero' && a.team === _allyH.team && !a.dead && a !== _allyH){
+    const dx = a.x - _allyX, dy = a.y - _allyY;
+    if(Math.sqrt(dx*dx + dy*dy) < 520) _allyNear = true;
+  }
+}
+function botAllyHeroNear(h, x, y){
+  _allyNear = false; _allyH = h; _allyX = x; _allyY = y;
+  HERO_HASH.query(x, y, 520 + 80, _allyProbe);
+  _allyH = null;
+  return _allyNear;
+}
+
+/* ближайший вражеский БОЕЦ в радиусе maxD (list — heroes или units); needAlly — как у nearbyFight: рядом с ним должен быть наш боец */
+function botNearestEnemyHero(h, list, maxD, needAlly){
+  let best = null, bd = Infinity;
+  const md2 = maxD * maxD, hx = h.x, hy = h.y, team = h.team;
+  for(let i = 0; i < list.length; i++){
+    const u = list[i];
+    if(u.type !== 'hero' || u.team === team || u.dead) continue;
+    const dx = u.x - hx, dy = u.y - hy, d2 = dx*dx + dy*dy;
+    if(!(d2 <= md2) || d2 >= bd) continue;
+    if(isHiddenFrom(u, team)) continue;
+    if(needAlly && !botAllyHeroNear(h, u.x, u.y)) continue;
+    best = u; bd = d2;
+  }
+  return best;
+}
+
+/* враг на «своей» линии: бойцы приоритетнее прочих (первый боец в порядке units, иначе первый не-боец) */
+function botLaneEnemy(h, lane){
+  let firstOther = null;
+  const v2 = h.vision * h.vision, hx = h.x, hy = h.y, team = h.team;
+  for(let i = 0; i < units.length; i++){
+    const u = units[i];
+    if(u.team === team || u.team === 2 || u.dead) continue;
+    const dx = u.x - hx, dy = u.y - hy;
+    if(!(dx*dx + dy*dy <= v2)) continue;
+    if(isHiddenFrom(u, team) || !isUnitOnBotLane(u, lane)) continue;
+    if(u.type === 'hero') return u;
+    if(!firstOther) firstOther = u;
+  }
+  return firstOther;
+}
+
+/* индекс предмета в инвентаре без замыканий findIndex (вызывается каждый кадр для каждого бота) */
+function botInvIdx(h, id){
+  const inv = h.inventory;
+  for(let i = 0; i < inv.length; i++){ const it = inv[i]; if(it && it.id === id) return i; }
+  return -1;
+}
+
 function updateEnemyAI(h, dt){
   h.aiTimer -= dt;
   h.laneTimer = Math.max(0, (h.laneTimer || 0) - dt);
@@ -10900,25 +11615,26 @@ function updateEnemyAI(h, dt){
     if(h.coins >= 70) buyBotItem(h);
   }
   if(h.hp < h.maxHp*0.55){
-    const tangoIndex = h.inventory.findIndex(i => i && i.id === 'tango');
+    const tangoIndex = botInvIdx(h, 'tango');
     if(tangoIndex >= 0) useInventoryItem(h, tangoIndex);
   }
   if(h.mp < h.maxMp*0.45){
-    const mangoIndex = h.inventory.findIndex(i => i && i.id === 'mango');
+    const mangoIndex = botInvIdx(h, 'mango');
     if(mangoIndex >= 0) useInventoryItem(h, mangoIndex);
   }
-  const bkbIndex = h.inventory.findIndex(i => i && i.id === 'bkb');
+  const bkbIndex = botInvIdx(h, 'bkb');
   if(bkbIndex >= 0 && h.inventory[bkbIndex].cooldown <= 0 && (h.hp < h.maxHp*0.35 || h.stunTimer > 0)){
     useInventoryItem(h, bkbIndex);
   }
-  const steelIndex = h.inventory.findIndex(i => i && i.id === 'mantledSteel');
+  const steelIndex = botInvIdx(h, 'mantledSteel');
   if(steelIndex >= 0 && h.inventory[steelIndex].cooldown <= 0 && h.attackTarget){
     useInventoryItem(h, steelIndex);
   }
   const botTarget = h.attackTarget && !h.attackTarget.dead && h.attackTarget.team !== h.team ? h.attackTarget : null;
   const botTargetDistance = botTarget ? Math.hypot(botTarget.x-h.x,botTarget.y-h.y) : Infinity;
-  for(const itemId of ['aghanimHead','munition']){
-    const itemIndex = h.inventory.findIndex(item => item && item.id === itemId);
+  for(let ii = 0; ii < BOT_RANGE_ITEMS.length; ii++){
+    const itemId = BOT_RANGE_ITEMS[ii];
+    const itemIndex = botInvIdx(h, itemId);
     if(itemIndex >= 0 && h.inventory[itemIndex].cooldown <= 0 && botTarget &&
        botTargetDistance <= h.getAttackRange() + botTarget.radius + 100) useInventoryItem(h,itemIndex);
   }
@@ -10942,17 +11658,10 @@ function updateEnemyAI(h, dt){
     castSkill(h, 1, h.x, h.y);
   }
 
-  const farmPhaseEnemy = gameTime < BOT_FARM_PHASE_TIME
-    ? heroes.filter(unit => unit.type === 'hero' && unit.team !== h.team && !unit.dead && !isHiddenFrom(unit,h.team) &&
-        Math.hypot(unit.x-h.x,unit.y-h.y) <= h.vision)
-      .sort((left,right)=>Math.hypot(left.x-h.x,left.y-h.y)-Math.hypot(right.x-h.x,right.y-h.y))[0]
-    : null;
+  const farmPhaseEnemy = gameTime < BOT_FARM_PHASE_TIME ? botNearestEnemyHero(h, heroes, h.vision, false) : null;
   if(!forcedTarget && !scenarioDirective && gameTime < BOT_FARM_PHASE_TIME && !farmPhaseEnemy){
     const farmLane = Number.isInteger(h.assignedLane) ? h.assignedLane : 0;
-    const laneCreep = units
-      .filter(unit => unit.type === 'creep' && unit.team !== h.team && !unit.dead && !isHiddenFrom(unit,h.team) &&
-        laneDistanceToPoint(unit.x,unit.y,farmLane) < 190 && Math.hypot(unit.x-h.x,unit.y-h.y) <= h.vision)
-      .sort((left,right)=>Math.hypot(left.x-h.x,left.y-h.y)-Math.hypot(right.x-h.x,right.y-h.y))[0];
+    const laneCreep = botNearestEnemyOfType(h, 'creep', h.vision, farmLane, 190) || undefined;
     if(laneCreep){
       h.laneState = 'lane';
       h.attackTarget = laneCreep;
@@ -10968,13 +11677,9 @@ function updateEnemyAI(h, dt){
     return;
   }
   if(!forcedTarget && scenarioDirective && scenarioDirective.passive){
-    const defender = units.filter(unit => unit.type==='hero' && unit.team!==h.team && !unit.dead && !isHiddenFrom(unit,h.team) &&
-      Math.hypot(unit.x-h.x,unit.y-h.y)<=h.vision)
-      .sort((left,right)=>Math.hypot(left.x-h.x,left.y-h.y)-Math.hypot(right.x-h.x,right.y-h.y))[0];
+    const defender = botNearestEnemyHero(h, units, h.vision, false);
     if(defender){ h.attackTarget=defender; h.moveTarget=null; return; }
-    const creep = units.filter(unit => unit.type==='creep' && unit.team!==h.team && !unit.dead && !isHiddenFrom(unit,h.team) &&
-      laneDistanceToPoint(unit.x,unit.y,scenarioDirective.lane)<220 && Math.hypot(unit.x-h.x,unit.y-h.y)<=h.vision)
-      .sort((left,right)=>Math.hypot(left.x-h.x,left.y-h.y)-Math.hypot(right.x-h.x,right.y-h.y))[0];
+    const creep = botNearestEnemyOfType(h, 'creep', h.vision, scenarioDirective.lane, 220);
     if(creep){ h.laneState='lane'; h.attackTarget=creep; h.moveTarget=null; return; }
     if(updateBotFarm(h)) return;
     h.attackTarget=null;
@@ -10984,7 +11689,11 @@ function updateEnemyAI(h, dt){
     return;
   }
   if(!forcedTarget && scenarioDirective && scenarioDirective.rune && runes.length){
-    const rune=runes.slice().sort((left,right)=>Math.hypot(left.x-h.x,left.y-h.y)-Math.hypot(right.x-h.x,right.y-h.y))[0];
+    let rune = runes[0], runeD = Infinity;
+    for(let ri = 0; ri < runes.length; ri++){
+      const rr = runes[ri], rdx = rr.x-h.x, rdy = rr.y-h.y, rd = rdx*rdx + rdy*rdy;
+      if(rd < runeD){ runeD = rd; rune = rr; }
+    }
     if(Math.hypot(rune.x-h.x,rune.y-h.y)>48){ h.attackTarget=null; h.moveTarget={x:rune.x,y:rune.y}; return; }
   }
   if(!forcedTarget && scenarioDirective && scenarioDirective.jungle && !farmPhaseEnemy && updateBotFarm(h)) return;
@@ -10992,20 +11701,11 @@ function updateEnemyAI(h, dt){
   const strategicLane = scenarioDirective ? scenarioDirective.lane :
     (gameTime >= MID_PUSH_TIME && h.midPushAssignment ? 0 : (Number.isInteger(h.assignedLane) ? h.assignedLane : 0));
   if(!scenarioDirective && gameTime >= MID_PUSH_TIME && h.midPushAssignment) h.assignedLane = 0;
-  const laneEnemy = units
-    .filter(unit => unit.team !== h.team && unit.team !== 2 && !unit.dead && !isHiddenFrom(unit,h.team) &&
-      isUnitOnBotLane(unit, strategicLane) && Math.hypot(unit.x-h.x,unit.y-h.y) <= h.vision)
-    .sort((left,right) => (right.type === 'hero') - (left.type === 'hero'))[0];
+  const laneEnemy = botLaneEnemy(h, strategicLane) || undefined;
   /* В первые 5 минут бот может помочь соседней линии, если там уже
      началась драка рядом с союзником, а не продолжать слепо идти по своей. */
-  const nearbyFight = (gameTime < MID_PUSH_TIME || h.midPushAssignment) ? units
-    .filter(unit => unit.type === 'hero' && unit.team !== h.team && !unit.dead && !isHiddenFrom(unit,h.team) &&
-      Math.hypot(unit.x-h.x,unit.y-h.y) <= Math.min(820,h.vision))
-    .filter(unit => units.some(ally =>
-      ally.type === 'hero' && ally.team === h.team && !ally.dead &&
-      ally !== h && Math.hypot(ally.x-unit.x,ally.y-unit.y) < 520
-    ))
-    .sort((left,right) => Math.hypot(left.x-h.x,left.y-h.y) - Math.hypot(right.x-h.x,right.y-h.y))[0] : null;
+  const nearbyFight = (gameTime < MID_PUSH_TIME || h.midPushAssignment)
+    ? botNearestEnemyHero(h, units, Math.min(820,h.vision), true) : null;
   const visibleEnemy = farmPhaseEnemy || nearbyFight || laneEnemy;
   if(gameTime < MID_PUSH_TIME && visibleEnemy){
     h.laneState = 'lane';
@@ -11225,12 +11925,47 @@ function updateEnemyAI(h, dt){
     return;
   }
 
+  /* === СЕНСИРОВАННАЯ === */
+  if(h.def.id === 'sensed'){
+    if(target){
+      const d=Math.hypot(target.x-h.x,target.y-h.y);
+      h.attackTarget=target; h.moveTarget=null;
+      if(h.skills[3] && h.skills[3].level>0 && h.skills[3].cd<=0 && target.type==='hero' && d<560) castSkill(h,3,h.x,h.y);
+      else if(h.skills[2] && h.skills[2].level>0 && h.skills[2].cd<=0 && target.type==='hero' && d<1100 && !senseRobotOf(h)) castSkill(h,2,h.x,h.y);
+      else if(h.skills[1] && h.skills[1].level>0 && h.skills[1].cd<=0 && target.type==='hero' && d<700) castSkill(h,1,target.x,target.y);
+    } else {
+      h.attackTarget=null;
+      const goal=botLaneObjective(h);
+      h.moveTarget={x:goal.x+rnd(-100,100),y:goal.y+rnd(-100,100)};
+    }
+    return;
+  }
+
+  /* === ПРОК (0.10.6.9) === */
+  if(h.def.id === 'prok'){
+    if(target){
+      const d=Math.hypot(target.x-h.x,target.y-h.y);
+      const hpPct=h.hp/h.maxHp, isHero=target.type==='hero';
+      h.attackTarget=target; h.moveTarget=null;
+      if(h.skills[3] && h.skills[3].level>0 && h.skills[3].cd<=0 && isHero && d<780 && target.hp>target.maxHp*0.45) castSkill(h,3,h.x,h.y);
+      else if(h.skills[2] && h.skills[2].level>0 && h.skills[2].cd<=0 && d<280) castSkill(h,2,h.x,h.y);
+      else if(h.skills[0] && h.skills[0].level>0 && h.skills[0].cd<=0 && hpPct<0.55 && d<700) castSkill(h,0,h.x,h.y);
+      else if(h.skills[1] && h.skills[1].level>0 && h.skills[1].cd<=0 && isHero && hpPct>0.75 && d<650) castSkill(h,1,h.x,h.y);
+    } else {
+      h.attackTarget=null;
+      const goal=botLaneObjective(h);
+      h.moveTarget={x:goal.x+rnd(-120,120),y:goal.y+rnd(-120,120)};
+    }
+    return;
+  }
+
   /* === ВАСПАССИР === */
   if(h.def.id === 'vaspassir'){
     if(target){
       const d=Math.hypot(target.x-h.x,target.y-h.y);
       h.attackTarget=target; h.moveTarget=null;
-      if(h.skills[3].level>0 && h.skills[3].cd<=0 && d<700) castSkill(h,3,h.x,h.y);
+      if(h.skills[4] && h.skills[4].level>0 && h.skills[4].cd<=0 && h.hp<h.maxHp*0.35 && d<460) castSkill(h,4,h.x+(h.x-target.x),h.y+(h.y-target.y)); /* 0.10.6.2: Ядовитый рывок — отход при низком HP */
+      else if(h.skills[3].level>0 && h.skills[3].cd<=0 && d<700) castSkill(h,3,h.x,h.y);
       else if(h.skills[1].level>0 && h.skills[1].cd<=0 && d<320) castSkill(h,1,h.x,h.y);
       else if(h.skills[2].level>0 && h.skills[2].cd<=0 && d<650) castSkill(h,2,h.x,h.y);
     } else {
@@ -11310,6 +12045,18 @@ function updateEnemyAI(h, dt){
       if(h.skills[0].level>0 && !h.tribuIncendiaryOn && h.mp>=20 && d<700) castSkill(h,0,h.x,h.y);
       if(h.skills[1].level>0 && h.skills[1].cd<=0 && hpPct<0.65) castSkill(h,1,h.x,h.y);
       if(isHero && h.skills[3] && h.skills[3].level>0 && h.skills[3].cd<=0 && d<800) castSkill(h,3,target.x,target.y);
+    } else if(h.def.id==='mageHunter'){
+      /* 0.10.6.1: пятый навык (T) — импульс по вражеским героям рядом, остальное как у обычных ботов */
+      if(h.skills[0].level>0 && h.skills[0].cd<=0 && d<260)
+        castSkill(h, 0, target.x, target.y);
+      if(h.skills[1].level>0 && h.skills[1].cd<=0 && hpPct<0.65)
+        castSkill(h, 1, h.x, h.y);
+      if(isHero && h.skills[2].level>0 && h.skills[2].cd<=0 && d>200 && d<620)
+        castSkill(h, 2, target.x, target.y);
+      if(isHero && h.skills[3] && h.skills[3].level>0 && h.skills[3].cd<=0 && d<400)
+        castSkill(h, 3, h.x, h.y);
+      if(isHero && h.skills[4] && h.skills[4].level>0 && h.skills[4].cd<=0 && d<520 && (target.mp||0)>40)
+        castSkill(h, 4, h.x, h.y);
     } else {
       if(h.skills[0].level>0 && h.skills[0].cd<=0 && d<260)
         castSkill(h, 0, target.x, target.y);
@@ -11327,10 +12074,20 @@ function updateEnemyAI(h, dt){
   }
 }
 
+/* 0.10.7.1: update() = корневая секция 's_other' (остаток) + вложенные секции подсистем, см. PERF-DIAG */
 function update(dt){
+  if(!PERFD.on) return updateCore(dt);
   if(gameState !== 'playing') return;
+  pB('s_other'); pN('n_update');
+  try { updateCore(dt); } finally { pX(); }
+}
+function updateCore(dt){
+  if(gameState !== 'playing') return;
+  AI_TICK++;
+  pB('s_events');
   /* Подготовка к бою: мир живёт полностью (герои ходят по всей карте, бои возможны),
      но игровое время, волны крипов, доход и сценарии ботов ждут конца отсчёта. */
+  rebuildHeroHash();
   const pre = prematchTime > 0;
   if(pre) updatePrematch(dt);
   else gameTime += dt;
@@ -11354,6 +12111,7 @@ function update(dt){
     waveTimer -= dt;
     if(waveTimer <= 0){ waveTimer = WAVE_INTERVAL; if(!testMode) spawnWave(); }
   }
+  pX();
 
   if(touchControlsEnabled && touchJoystick.id!==null && playerHero && !playerHero.dead){
     const length=Math.hypot(touchJoystick.dx,touchJoystick.dy);
@@ -11366,17 +12124,22 @@ function update(dt){
     }
   }
 
+  pB('s_heroes');
   for(const h of heroes){
     if(h.dead){ h.update(dt); continue; }
     if(h !== playerHero && !h.isDummy && (!h.isOnlineRemote || h.isOnlineBot)){
+      pB('ai');
       if(pre) updatePrematchBotAI(h, dt); else updateEnemyAI(h, dt);
+      pX();
     }
     h.update(dt);
   }
+  pX();
   updateBaseRooms(dt);
   updateMo3giMines(dt);
   olexTick(dt);
   updateRoshan(dt);
+  pB('s_creeps');
   for(const u of units){
     if(u.type === 'neutral' && u.dead && !u.isRoshan){
       u.respawnTimer -= dt;
@@ -11388,7 +12151,9 @@ function update(dt){
     if(u.type==='hero'||u.dead) continue;
     u.update(dt);
   }
+  pX();
 
+  pB('s_proj');
   for(const p of projectiles){
     if(p.dead) continue;
     p.prevX = p.x;
@@ -11464,6 +12229,8 @@ function update(dt){
       applyDamage(p.target, p.dmg * (scepterOwner && hasScepter(scepterOwner) ? 1.2 : 1), p.source || {team:p.team});
       if(attackOwner && attackOwner.def && attackOwner.def.id==='grisha') grishaHitSparkle(p.target.x,p.target.y);
       if(p.vaspCopy && !p.target.dead) vaspCopyHit(p.vaspCopy,p.target);
+      if(p.vaspArc && !p.target.dead && window.vaspArcHit){ try{ window.vaspArcHit(p); }catch(e){} } /* 0.10.6.2: аркана Васпассира */
+      if(p.skFx && !p.target.dead && window.skinFxHit){ try{ window.skinFxHit(p); }catch(e){} } /* 0.10.6.3: эффект попадания обычных скинов */
       if(p.headshot && !p.target.dead){
         const slowDuration=p.headshotSlowDuration || 0.85;
         p.target.slow=Math.max(p.target.slow||0,p.headshotSlow||0.25);
@@ -11489,6 +12256,7 @@ function update(dt){
           }
         }
       }
+      if(p.senseGrenade){ fxRing(p.target.x,p.target.y,130,'#9dff6a',0.5); spawnParticles(p.target.x,p.target.y,'#ffe08a',20,0.9); addText(p.target.x,p.target.y-70,'380','#9dff6a',1.0,20); }
       if(p.inferno){
         if(p.assassinate){ infernoBurst(p.target.x,p.target.y,190,46,0.8); fxRing(p.target.x,p.target.y,110,'#fff1b0',0.5); }
         else if(p.headshot){ infernoBurst(p.target.x,p.target.y,70,18,0.4); }
@@ -11501,8 +12269,10 @@ function update(dt){
       p.x += dx/d*step; p.y += dy/d*step;
     }
   }
-  projectiles = projectiles.filter(p => !p.dead);
+  pX();
+  pB('s_clean'); Engine.compact(projectiles, p => !p.dead); pX();
 
+  pB('s_aoe');
   for(const a of aoes){
     if(a.dead) continue;
     a.t += dt;
@@ -11625,6 +12395,7 @@ function update(dt){
             u.stunTimer = Math.max(u.stunTimer||0, a.stunTime);
             vaspApplyPoison(u, a.source, a.poisonDps, a.poisonTime);
             addText(u.x,u.y-u.radius-40,'СТАН 2.8','#ffe14a',0.8,13);
+            if(a.vaspArcKind && window.vaspArcGrenadeHit){ try{ window.vaspArcGrenadeHit(a,u); }catch(e){} } /* 0.10.6.2 */
           }
           if(a.silenceDuration && !isStructure(u)) u.silenceTimer=Math.max(u.silenceTimer,a.silenceDuration);
           if(a.manaDmg && u.maxMp && !isStructure(u)){
@@ -11677,8 +12448,10 @@ function update(dt){
     }
     if(a.t > a.delay + a.life) a.dead = true;
   }
-  aoes = aoes.filter(a => !a.dead);
+  pX();
+  pB('s_clean'); aoes = aoes.filter(a => !a.dead); pX();
 
+  pB('s_walls');
   for(const wall of walls){
     wall.t += dt;
     const ux=Math.cos(wall.angle), uy=Math.sin(wall.angle);
@@ -11754,27 +12527,32 @@ function update(dt){
       }
     }
   }
-  walls = walls.filter(w => w.t < w.life);
+  pX();
+  pB('s_clean'); Engine.compact(walls, w => w.t < w.life); pX();
 
+  pB('s_fx');
   for(const f of fxs) f.t += dt;
-  fxs = fxs.filter(f => f.t < f.life);
+  pB('s_clean'); Engine.compact(fxs, f => f.t < f.life); pX();
   for(const p of particles){
+    const dk = Math.pow(p.drag, dt*60);          /* один pow на частицу вместо двух */
     p.t += dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.vx *= Math.pow(p.drag, dt*60);
-    p.vy = p.vy * Math.pow(p.drag, dt*60) + p.gravity * dt;
+    p.vx *= dk;
+    p.vy = p.vy * dk + p.gravity * dt;
   }
-  particles = particles.filter(p => p.t < p.life);
+  pB('s_clean'); Engine.compact(particles, p => p.t < p.life, p => { if(p._pooled) PARTICLE_POOL.release(p); }); pX();
   updateTowerFx(dt);
   for(const gb of grassBends) gb.t += dt;
-  grassBends = grassBends.filter(gb => gb.t < gb.life);
+  pB('s_clean'); Engine.compact(grassBends, gb => gb.t < gb.life); pX();
   for(const t of texts){ t.t += dt; t.y -= 28*dt; }
   updateDamageNumbers(dt);
-  texts = texts.filter(t => t.t < t.life);
+  pB('s_clean'); Engine.compact(texts, t => t.t < t.life); pX();
+  pX();
 
-  units = units.filter(u => !(u.dead && u.type !== 'hero' && u.type !== 'neutral'));
+  pB('s_clean'); Engine.compact(units, u => !(u.dead && u.type !== 'hero' && u.type !== 'neutral')); pX();
 
+  pB('s_cam');
   if(playerHero){
     const focusUnit=getControlledUnit();
     const tx = focusUnit.x, ty = focusUnit.y;
@@ -11794,6 +12572,7 @@ function update(dt){
     cam.x = VW>=WORLD ? WORLD/2 : clamp(cam.x, hw, WORLD-hw);
     cam.y = VH>=WORLD ? WORLD/2 : clamp(cam.y, hh, WORLD-hh);
   }
+  pX();
   updateWards(dt);
   visionTimer -= dt;
   if(visionTimer <= 0){ visionTimer = 0.12; updateVision(); }
@@ -12144,47 +12923,45 @@ function drawWardPlacement(){
   ctx.restore();
 }
 
+/* 0.10.8: туман войны рисуется в 1/4 разрешения (в 16 раз меньше пикселей) и растягивается со сглаживанием —
+   края становятся мягче, а стоимость падает с ~16 мс до <1 мс на слабых устройствах.
+   Радиальный градиент «дыры обзора» заранее отрисован в спрайт — вместо createRadialGradient на каждого юнита. */
+const FOG_S = 0.25;
+let fogHoleSprite = null;
+function fogHole(){
+  if(fogHoleSprite) return fogHoleSprite;
+  const R = 96, c = document.createElement('canvas'); c.width = c.height = R*2;
+  const g2 = c.getContext('2d'), g = g2.createRadialGradient(R, R, R*0.55, R, R, R);
+  g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  g2.fillStyle = g; g2.beginPath(); g2.arc(R, R, R, 0, Math.PI*2); g2.fill();
+  return (fogHoleSprite = c);
+}
 function drawFog(){
-  if(fogCanvas.width !== VW || fogCanvas.height !== VH){
-    fogCanvas.width = VW; fogCanvas.height = VH;
-  }
+  const fw = Math.max(1, Math.ceil(VW*FOG_S)), fh = Math.max(1, Math.ceil(VH*FOG_S));
+  if(fogCanvas.width !== fw || fogCanvas.height !== fh){ fogCanvas.width = fw; fogCanvas.height = fh; }
   fogCtx.setTransform(1,0,0,1,0,0);
   fogCtx.globalCompositeOperation = 'source-over';
-  fogCtx.clearRect(0,0,VW,VH);
-  /*
-     На смерти оставляем карту различимой под туманом. Полностью
-     непрозрачная заливка здесь и была причиной визуального чёрного экрана,
-     когда у команды игрока временно не оставалось живых источников обзора.
-  */
   fogCtx.globalAlpha = 1;
-  fogCtx.fillStyle = playerHero && playerHero.dead
-    ? 'rgba(4,6,12,0.38)'
-    : 'rgba(4,6,12,0.52)';
-  fogCtx.fillRect(0,0,VW,VH);
+  fogCtx.imageSmoothingEnabled = true;
+  fogCtx.clearRect(0,0,fw,fh);
+  /* На смерти оставляем карту различимой под туманом (полностью непрозрачная заливка давала «чёрный экран»). */
+  fogCtx.fillStyle = playerHero && playerHero.dead ? 'rgba(4,6,12,0.38)' : 'rgba(4,6,12,0.52)';
+  fogCtx.fillRect(0,0,fw,fh);
 
   const ox = -cam.x + VW/2, oy = -cam.y + VH/2;
+  const hole = fogHole();
   fogCtx.globalCompositeOperation = 'destination-out';
   for(const u of units){
     if(u.team!==0||u.dead) continue;
-    const sx = u.x+ox, sy = u.y+oy;
-    const r = u.vision;
-    if(sx<-r||sy<-r||sx>VW+r||sy>VH+r) continue;
-    const g = fogCtx.createRadialGradient(sx, sy, r*0.55, sx, sy, r);
-    g.addColorStop(0, 'rgba(0,0,0,1)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    fogCtx.fillStyle = g;
-    fogCtx.beginPath(); fogCtx.arc(sx, sy, r, 0, Math.PI*2); fogCtx.fill();
+    const sx = u.x+ox, sy = u.y+oy, r = u.vision;
+    if(!(r > 0) || sx<-r||sy<-r||sx>VW+r||sy>VH+r) continue;
+    fogCtx.drawImage(hole, (sx-r)*FOG_S, (sy-r)*FOG_S, r*2*FOG_S, r*2*FOG_S);
   }
-
   for(const w of wards){
     if(w.team !== 0 || w.life <= 0) continue;
     const sx = w.x+ox, sy = w.y+oy, r = WARD_CFG.radius;
     if(sx<-r||sy<-r||sx>VW+r||sy>VH+r) continue;
-    const g = fogCtx.createRadialGradient(sx, sy, r*0.55, sx, sy, r);
-    g.addColorStop(0, 'rgba(0,0,0,1)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    fogCtx.fillStyle = g;
-    fogCtx.beginPath(); fogCtx.arc(sx, sy, r, 0, Math.PI*2); fogCtx.fill();
+    fogCtx.drawImage(hole, (sx-r)*FOG_S, (sy-r)*FOG_S, r*2*FOG_S, r*2*FOG_S);
   }
 
   const c0x = Math.max(0, Math.floor((cam.x - VW/2)/CELL));
@@ -12193,15 +12970,23 @@ function drawFog(){
   const c1y = Math.min(GRID-1, Math.floor((cam.y + VH/2)/CELL));
   fogCtx.fillStyle = 'rgba(0,0,0,0.62)';
   for(let gy=c0y; gy<=c1y; gy++){
-    for(let gx=c0x; gx<=c1x; gx++){
-      const i = gy*GRID+gx;
-      if(explored[i] && !visGrid[i]){
-        fogCtx.fillRect(gx*CELL + ox, gy*CELL + oy, CELL, CELL);
+    const y0 = Math.round((gy*CELL + oy)*FOG_S), y1 = Math.round(((gy+1)*CELL + oy)*FOG_S);
+    let run = -1;                                   /* соседние клетки строки сливаем в один прямоугольник */
+    for(let gx=c0x; gx<=c1x+1; gx++){
+      const open = gx <= c1x && explored[gy*GRID+gx] && !visGrid[gy*GRID+gx];
+      if(open){ if(run < 0) run = gx; }
+      else if(run >= 0){
+        const x0 = Math.round((run*CELL + ox)*FOG_S), x1 = Math.round((gx*CELL + ox)*FOG_S);
+        fogCtx.fillRect(x0, y0, x1-x0, y1-y0);
+        run = -1;
       }
     }
   }
   fogCtx.globalCompositeOperation = 'source-over';
-  ctx.drawImage(fogCanvas, 0, 0);
+  const sm = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(fogCanvas, 0, 0, VW, VH);
+  ctx.imageSmoothingEnabled = sm;
 }
 
 function screenToWorld(sx, sy){
@@ -14307,6 +15092,10 @@ function drawUnit(u){
   if(u.type === 'hero' && window.drawGrishaArcanaAura && !u.dead && !perfLite()) window.drawGrishaArcanaAura(u);
   /* 0.10.3: аркана Иллюзиониста «Аметистовый Мираж» — гексаграмма и кристаллы у ног героя и его иллюзий (update0103.js) */
   if((u.type === 'hero' || (u.copyDef && u.skinId)) && window.drawIllusionistArcanaAura && !u.dead && !perfLite()) window.drawIllusionistArcanaAura(u);
+  /* 0.10.6.2: аркана Васпассира «Чёрно-белый гамбит» — шахматное кольцо у ног героя и его копий (update01062.js) */
+  /* 0.10.6.3: аура обычных скинов Мэрина, Пироманта, Трибупейнера и Чипа (update01063.js) */
+  if(u.type === 'hero' && window.drawSkinAura0663 && !u.dead && !perfLite()) window.drawSkinAura0663(u);
+  if((u.type === 'hero' || u.summonKind === 'vaspCopy') && window.drawVaspArcanaAura && !u.dead && !perfLite()) window.drawVaspArcanaAura(u);
   /* 0.10.4: аркана Мо3ги «Демон разума» — пентаграмма и адское пламя у ног (update0104.js) */
   if(u.type === 'hero' && window.drawMo3giArcanaAura && !u.dead && !perfLite()) window.drawMo3giArcanaAura(u);
   /* новые скины Шадоу («Пустотный жнец») и Иллюзиониста («Розовый фокусник») — аура у ног (update0100f.js) */
@@ -14360,7 +15149,7 @@ function drawUnit(u){
       ctx.globalAlpha=0.4;
     }
   }
-  if(FX_3D && !perfLite()){ if(GFX.shadows) draw3DShadow(u); if(u.type==='tower'||u.type==='ancient'||u.type==='barracks') draw3DExtrude(u); }
+  if(FX_3D && !perfLite() && !(u.type==='barracks' && window.drawBarracksModel)){ if(GFX.shadows) draw3DShadow(u); if(u.type==='tower'||u.type==='ancient'||u.type==='barracks') draw3DExtrude(u); }
 
   if(walkableUnit && u.moving){
     const facing = u.facing || 0;
@@ -14425,7 +15214,7 @@ function drawUnit(u){
         const bd = drawMilitaryBike(u, footY);       /* байк рисуется под всадником */
         ly -= u.radius*0.7; lx -= bd*u.radius*0.95;
       }
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax + lx, footY - hero3dSpr.ay + ly);
+      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax + lx, footY - hero3dSpr.ay + ly, hero3dSpr.w, hero3dSpr.h);
     }
   }
   /* 0.8.4: 3D-монстры для лайновых и лесных крипов */
@@ -14458,7 +15247,7 @@ function drawUnit(u){
         ctx.scale(1 - squash*0.6, 1 + squash);
         /* клоны полупрозрачны для хозяина и его команды — враги видят их как обычного бойца */
         if(isIllusionClone(u) && playerHero && u.team === playerHero.team) ctx.globalAlpha *= 0.5;
-        ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay);
+        ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
         ctx.restore();
         if(isIllusionClone(u) && playerHero && u.team === playerHero.team){
           const sel = controlGroup.includes(u) || controlledUnit === u;
@@ -14485,7 +15274,7 @@ function drawUnit(u){
       ctx.globalAlpha=0.5; ctx.strokeStyle=Hero3D.models && u.copyDef ? '#ffffff' : '#fff'; ctx.lineWidth=2;
       ctx.beginPath(); ctx.ellipse(0,footY,u.radius*1.05,u.radius*0.52,0,0,Math.PI*2); ctx.stroke();
       ctx.restore();
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay);
+      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
     }
   }
   /* 0.10.1: псы Выселок — 3D-модель красного пса с шипами и ошейником цвета команды */
@@ -14503,7 +15292,26 @@ function drawUnit(u){
       const footY = u.radius*0.7;
       ctx.save(); ctx.globalAlpha=0.45; ctx.strokeStyle='#ff5a3a'; ctx.lineWidth=2;
       ctx.beginPath(); ctx.ellipse(0,footY,u.radius*1.0,u.radius*0.5,0,0,Math.PI*2); ctx.stroke(); ctx.restore();
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay);
+      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
+    }
+  }
+  /* 0.10.6.6: робот-преследователь Сенсированной — 3D-модель sense_robot с оранжевым свечением */
+  if(!hero3dSpr && u.type === 'summon' && u.summonKind === 'senseRobot' && !portraitRenderMode && window.Hero3D && Hero3D.battleSprite){
+    const dd = {id:'sense_robot', skinId:'t'+(u.team === 1 ? 1 : 0), color:'#ffb347'};
+    let fa = u.facing || 0;
+    if(u.isAttacking && u.attackTarget && u.attackTarget.alive) fa = Math.atan2(u.attackTarget.y-u.y, u.attackTarget.x-u.x);
+    let anim3d = null;
+    if(!perfLite() && Hero3D.hasAnim && Hero3D.hasAnim('sense_robot')){
+      if(u.isAttacking) anim3d = {kind:'attack', p:Math.min(1,u.attackAnimProgress)};
+      else if(u.moving) anim3d = {kind:'walk', p:(u.walkPhase||0)%1};
+    }
+    hero3dSpr = Hero3D.battleSprite(dd, u.radius*1.2, fa, gameTime, anim3d);
+    if(hero3dSpr){
+      const footY = u.radius*0.7;
+      ctx.save(); ctx.globalAlpha=0.55+Math.sin((u.robotPulse||0)*8)*0.12; ctx.strokeStyle='#ffb347'; ctx.lineWidth=2.2;
+      ctx.shadowColor='#ff8a2a'; ctx.shadowBlur=12;
+      ctx.beginPath(); ctx.ellipse(0,footY,u.radius*1.1,u.radius*0.55,0,0,Math.PI*2); ctx.stroke(); ctx.restore();
+      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
     }
   }
   /* 0.8.6: боевой дрон Мо3ги — настоящая 3D-модель FPV-дрона с боеприпасом (вместо плоского значка) */
@@ -14528,7 +15336,7 @@ function drawUnit(u){
       ctx.save();
       ctx.translate(0, footY + bob);
       ctx.rotate(tilt*Math.cos(fa));
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay);
+      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
       ctx.restore();
     }
   }
@@ -14536,6 +15344,8 @@ function drawUnit(u){
     /* тело уже нарисовано выше */
   } else if(u.type === 'tower' || u.type === 'ancient'){
     drawStructureModel(u, col);
+  } else if(u.type === 'barracks' && window.drawBarracksModel && drawBarracksModel(u)){
+    /* 0.10.8.2: новое здание казарм — js/render/barracks-model.js */
   } else if(u.type === 'barracks'){
     const barracksGradient=ctx.createLinearGradient(-u.radius,-u.radius,u.radius,u.radius);
     barracksGradient.addColorStop(0,u.team===0?'#8fb8c4':'#a65e68');
@@ -16070,10 +16880,20 @@ function isWorldPointVisible(x,y,padding=140){
    и не влияет на геометрию, столкновения и механики. Рисуется под юнитами и под туманом войны. */
 const AMB = { t:0, last:0, parts:[], fogSprite:null, glowSprite:null, seed:1 };
 function ambHash(a,b){ let h=(a*374761393 + b*668265263)|0; h=(h^(h>>>13))*1274126177|0; return ((h^(h>>>16))>>>0)/4294967295; }
-function ambLevel(){ /* множитель качества: 0 — выключено */
-  if(perfLevel >= 3 || !GFX.decor) return 0;
-  try { if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 0; } catch(err) {}
-  return [1, 0.55, 0.3][perfLevel] || 0;
+/* 0.10.7.0: prefers-reduced-motion читается один раз и обновляется по событию. Раньше matchMedia() создавал новый
+   MediaQueryList и дёргал стили КАЖДЫЙ кадр. */
+let ambReduceMotion = false;
+try {
+  if(window.matchMedia){
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    ambReduceMotion = !!mq.matches;
+    const onMq = e => { ambReduceMotion = !!e.matches; };
+    if(mq.addEventListener) mq.addEventListener('change', onMq); else if(mq.addListener) mq.addListener(onMq);
+  }
+} catch(err) {}
+function ambLevel(){ /* множитель качества: 0 — выключено. 0.10.7.0: на «Низкой» и ниже окружение отключено полностью */
+  if(perfLevel >= 2 || !GFX.decor || ambReduceMotion) return 0;
+  return perfLevel === 0 ? 1 : 0.55;
 }
 function ambBuildSprites(){
   const mk=(sz,stops)=>{ const c=document.createElement('canvas'); c.width=c.height=sz; const g=c.getContext('2d');
@@ -16185,10 +17005,19 @@ function drawAmbientWorldInner(q){
   { ctx.globalCompositeOperation='lighter';
     let used=0; const maxFly=Math.round(60*q);
     const tg=ambTint('#d8ff7a'), tg2=ambTint('#ff9c5a');
-    for(let i=0;i<trees.length && used<maxFly;i++){
-      const tr=trees[i];
+    /* 0.10.7.0: из всех деревьев светлячки есть у ~22% (хеш от индекса и позиции — константа). Список кандидатов
+       строится один раз (и пересобирается при изменении числа деревьев), порядок и выбор те же, что при полном обходе. */
+    if(AMB.flyTrees !== trees || AMB.flyCount !== trees.length){
+      AMB.flyTrees = trees; AMB.flyCount = trees.length; AMB.fly = [];
+      for(let i=0;i<trees.length;i++){
+        const t0=trees[i], h0=ambHash(i|0,(t0.x|0)^(t0.y|0));
+        if(h0<=0.22) AMB.fly.push({tr:t0, h:h0});
+      }
+    }
+    const FL=AMB.fly;
+    for(let fi=0;fi<FL.length && used<maxFly;fi++){
+      const tr=FL[fi].tr, h=FL[fi].h;
       if(tr.x<x0||tr.x>x1||tr.y<y0||tr.y>y1) continue;
-      const h=ambHash(i|0,(tr.x|0)^(tr.y|0)); if(h>0.22) continue;
       used++;
       const ph=h*60, fx=tr.x+Math.sin(t*0.35+ph)*34+Math.sin(t*0.9+ph*2)*8, fy=tr.y-8+Math.cos(t*0.28+ph*1.3)*26;
       const blink=0.5+0.5*Math.sin(t*(1.1+h*3)+ph); const a=blink*blink*0.75;
@@ -16218,15 +17047,24 @@ function drawAmbientWorldInner(q){
     }
   }
 
-  /* Листва, пыль и угольки: небольшой пул частиц вокруг камеры */
+  /* Листва, пыль и угольки: небольшой пул частиц вокруг камеры.
+     0.10.7.0: движение/спавн/удаление считаются 30 раз/с (20 на «Средней»), а рисуются каждый кадр — медленный фон
+     (10–30 px/с) при этом выглядит так же, а работа на кадр на мониторах 120+ Гц сокращается в разы. */
   { ctx.globalCompositeOperation='source-over';
-    if(Math.random() < dt*10*q) ambSpawn(q,x0,y0,x1,y1);
-    if(Math.random() < dt*6*q) ambSpawn(q,x0,y0,x1,y1);
     const P=AMB.parts, tgE=ambTint('#ff7a30');
-    for(let i=P.length-1;i>=0;i--){
-      const p=P[i]; p.t+=dt;
-      if(p.t>=p.life || p.x<x0-200||p.x>x1+200||p.y<y0-200||p.y>y1+200){ P[i]=P[P.length-1]; P.pop(); continue; }
-      p.x+=(p.vx+Math.sin(t*0.8+p.ph)*8)*dt; p.y+=(p.vy+Math.cos(t*0.6+p.ph)*5)*dt;
+    AMB.simAcc=(AMB.simAcc||0)+dt;
+    if(AMB.simAcc >= (q>=1 ? 1/30 : 1/20)){
+      const sdt=Math.min(0.1, AMB.simAcc); AMB.simAcc=0;
+      if(Math.random() < sdt*10*q) ambSpawn(q,x0,y0,x1,y1);
+      if(Math.random() < sdt*6*q) ambSpawn(q,x0,y0,x1,y1);
+      for(let i=P.length-1;i>=0;i--){
+        const p=P[i]; p.t+=sdt;
+        if(p.t>=p.life || p.x<x0-200||p.x>x1+200||p.y<y0-200||p.y>y1+200){ P[i]=P[P.length-1]; P.pop(); continue; }
+        p.x+=(p.vx+Math.sin(t*0.8+p.ph)*8)*sdt; p.y+=(p.vy+Math.cos(t*0.6+p.ph)*5)*sdt;
+      }
+    }
+    for(let i=0;i<P.length;i++){
+      const p=P[i];
       const f=Math.sin(Math.min(1,p.t/p.life)*Math.PI);
       if(p.k==='ember'){
         ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=f*(0.5+0.3*Math.sin(t*6+p.ph));
@@ -16243,6 +17081,8 @@ function drawAmbientWorldInner(q){
   ctx.globalCompositeOperation=prevOp; ctx.globalAlpha=1;
 }
 
+const RENDER_LIST = [];
+function compareUnitsByY(a, b){ return a.y - b.y; }
 function drawWorldObjects(){
   for(const f of aoes){
     if(f.visual !== 'molotovFire' || f.dead) continue;
@@ -16428,16 +17268,25 @@ function drawWorldObjects(){
   const renderMargin=260;
   const viewLeft=cam.x-VW/2-renderMargin, viewRight=cam.x+VW/2+renderMargin;
   const viewTop=cam.y-VH/2-renderMargin, viewBottom=cam.y+VH/2+renderMargin;
-  const list = units.filter(unit =>
-    unit.x+unit.radius>=viewLeft && unit.x-unit.radius<=viewRight &&
-    unit.y+unit.radius>=viewTop && unit.y-unit.radius<=viewBottom
-  ).sort((a,b) => a.y-b.y);
+  /* 0.10.7.0: переиспользуемый массив + статический компаратор вместо filter().sort((a,b)=>…) на каждый кадр.
+     Array.prototype.sort стабилен — порядок равных по Y юнитов тот же, что был. */
+  const list = RENDER_LIST;
+  list.length = 0;
+  for(let ui = 0; ui < units.length; ui++){
+    const unit = units[ui];
+    if(unit.x+unit.radius>=viewLeft && unit.x-unit.radius<=viewRight &&
+       unit.y+unit.radius>=viewTop && unit.y-unit.radius<=viewBottom) list.push(unit);
+  }
+  if(list.length > 1) list.sort(compareUnitsByY);
   if(window.Hero3D) Hero3D.resetBudget();
   drawTowerRuins();
-  for(const u of list){
+  const pdUn = pdT();
+  for(let li = 0; li < list.length; li++){
+    const u = list[li];
     if((u.type === 'tower' || u.type === 'ancient') && (!u.alive || u.hp <= 0 || u.dead)) continue;
     drawUnitSafely(u);
   }
+  pdE('units', pdUn);
   drawTowerFx();
 
   for(const p of projectiles){
@@ -16918,17 +17767,20 @@ function drawWorldObjects(){
   /* 0.8.4: свечение (shadowBlur) на каждой частице — самая дорогая операция canvas;
      при большом числе частиц рисуем их без свечения */
   const particleGlow = particles.length < 120;
-  for(const p of particles){
+  /* 0.10.7.0: раньше на КАЖДУЮ частицу делались save()/restore() (до 900 пар за кадр). Теперь одна пара на весь цикл:
+     каждая частица сама выставляет alpha/fill/stroke/lineWidth, save() остался только у «лезвий» (translate+rotate). */
+  const pdPa = pdT();
+  ctx.save();
+  for(let pi = 0; pi < particles.length; pi++){
+    const p = particles[pi];
     if(!isWorldPointVisible(p.x,p.y,90)) continue;
     const k = p.t/p.life;
-    ctx.save();
     ctx.globalAlpha = (1-k)*0.9;
     ctx.fillStyle = p.color;
     ctx.strokeStyle = p.color;
     if(particleGlow){ ctx.shadowColor = p.color; ctx.shadowBlur = p.spark ? 12 : 5; }
     if(p.bubble){
       const br = p.size*(1+k*0.35);
-      ctx.globalAlpha = (1-k)*0.9;
       ctx.lineWidth = Math.max(1, br*0.22);
       ctx.strokeStyle = 'rgba(130,220,255,1)';
       ctx.fillStyle = 'rgba(60,150,255,0.22)';
@@ -16936,6 +17788,7 @@ function drawWorldObjects(){
       ctx.fillStyle = 'rgba(255,255,255,0.95)';
       ctx.beginPath(); ctx.arc(p.x-br*0.35,p.y-br*0.35,Math.max(0.8,br*0.22),0,Math.PI*2); ctx.fill();
     } else if(p.blade){
+      ctx.save();
       ctx.translate(p.x,p.y);
       ctx.rotate(p.angle + Math.PI/2);
       ctx.beginPath();
@@ -16944,6 +17797,7 @@ function drawWorldObjects(){
       ctx.lineTo(-p.size*0.55,p.size);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
     } else if(p.spark){
       ctx.lineWidth = Math.max(1,p.size*0.55);
       ctx.beginPath();
@@ -16953,8 +17807,9 @@ function drawWorldObjects(){
     } else {
       ctx.beginPath(); ctx.arc(p.x,p.y,p.size*(1-k*0.5),0,Math.PI*2); ctx.fill();
     }
-    ctx.restore();
   }
+  ctx.restore();
+  pdE('particles', pdPa);
 
   for(const t of texts){
     if(!isWorldPointVisible(t.x,t.y,120)) continue;
@@ -18291,6 +19146,10 @@ function drawShop(){
   if(!h) return;
   const button = shopButtonRect();
   ctx.save();
+  /* 0.10.6.4: красивая кнопка магазина и панель быстрой покупки рисуются в update01064.js; старая отрисовка — запасной вариант */
+  let btnDone0664=false;
+  if(typeof window.drawShopButton0664==='function'){ try{ btnDone0664=window.drawShopButton0664(button,h,shopOpen)===true; }catch(e){ btnDone0664=false; } }
+  if(!btnDone0664){
   const buttonGradient=ctx.createLinearGradient(button.x,button.y,button.x,button.y+button.h);
   buttonGradient.addColorStop(0,shopOpen?'rgba(70,56,32,0.96)':'rgba(24,28,34,0.96)'); buttonGradient.addColorStop(1,'rgba(8,10,14,0.98)');
   ctx.fillStyle=buttonGradient; ctx.fillRect(button.x,button.y,button.w,button.h);
@@ -18305,6 +19164,7 @@ function drawShop(){
   ctx.fillText(String(shownGold(h)),button.x+36,button.y+button.h/2+7);
   ctx.fillStyle='rgba(255,255,255,0.78)'; ctx.font='bold 11px Segoe UI, Arial'; ctx.textAlign='right';
   ctx.fillText(shopOpen?'ЗАКРЫТЬ':'МАГАЗИН',button.x+button.w-10,button.y+button.h/2+4);
+  }
   if(!shopOpen){ ctx.restore(); return; }
 
   const L = shopLayout();
@@ -19596,14 +20456,15 @@ const GFX_ROWS = [
   {key:'extras', label:'ДОП. ЭФФЕКТЫ (следы, ауры)', opts:['Минимум','Упрощённые','Полные']},
   {key:'shadows', label:'ТЕНИ ЮНИТОВ', opts:['Выкл','Вкл']},
   {key:'decor', label:'ДЕКОР. ОКРУЖЕНИЕ (туман)', opts:['Выкл','Вкл']},
-  {key:'fps', label:'ПОКАЗЫВАТЬ FPS', opts:['Выкл','Вкл']}
+  {key:'fps', label:'ПОКАЗЫВАТЬ FPS', opts:['Выкл','Вкл']},
+  {key:'fpscap', label:'ЛИМИТ FPS', opts:['30','60','120','144','Нет']}
 ];
-function gfxOpenPanel(){ gfxDraft = Object.assign({perf:clamp(perfLevel,0,2)}, GFX); gfxPanelOpen = true; }
+function gfxOpenPanel(){ gfxDraft = Object.assign({perf:clamp(perfLevel,0,2)}, GFX, {fpscap:Math.max(0, FPSCAP_OPTS.indexOf(FPSCAP.limit))}); gfxPanelOpen = true; }
 function gfxPresetOf(d){   /* какой пресет соответствует черновику (−1 — свои значения) */
   for(let i = 0; i < 3; i++){ const pv = GFX_PRESETS[i]; if(['particles','glow','extras','shadows','decor'].every(k => d[k] === pv[k])) return 2 - i; }
   return -1;
 }
-function gfxRowValue(row){ return row.key === 'preset' ? gfxPresetOf(gfxDraft) : (row.key === 'extras' ? 2 - gfxDraft.extras : gfxDraft[row.key]); }   /* extras хранится как 0 = полные, в панели порядок «Минимум → Полные» */
+function gfxRowValue(row){ if(row.key === 'fpscap') return gfxDraft.fpscap; return row.key === 'preset' ? gfxPresetOf(gfxDraft) : (row.key === 'extras' ? 2 - gfxDraft.extras : gfxDraft[row.key]); }   /* extras хранится как 0 = полные, в панели порядок «Минимум → Полные» */
 function gfxPanelLayout(panel){
   const top = panel.y + 92, bottom = panel.y + panel.h - 74;
   const rowH = clamp(Math.floor((bottom - top) / GFX_ROWS.length), 34, 52);
@@ -19618,18 +20479,20 @@ function gfxPanelClick(mx, my){
   const L = gfxPanelLayout(menuSettingsPanel());
   const inR = r => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
   for(const r of L.rows) for(const sg of r.segs) if(inR(sg)){
-    if(r.row.key === 'preset') Object.assign(gfxDraft, GFX_PRESETS[2 - sg.k], {perf:2 - sg.k, fps:gfxDraft.fps});
+    if(r.row.key === 'fpscap') gfxDraft.fpscap = sg.k;
+    else if(r.row.key === 'preset') Object.assign(gfxDraft, GFX_PRESETS[2 - sg.k], {perf:2 - sg.k, fps:gfxDraft.fps});
     else gfxDraft[r.row.key] = r.row.key === 'extras' ? 2 - sg.k : sg.k;
     return;
   }
   if(inR(L.apply)){ gfxApplyDraft(); return; }
-  if(inR(L.reset)){ Object.assign(gfxDraft, GFX_PRESETS[0], {perf:0, fps:0}); return; }
+  if(inR(L.reset)){ Object.assign(gfxDraft, GFX_PRESETS[0], {perf:0, fps:0, fpscap:4}); return; }
   if(inR(L.back)){ gfxPanelOpen = false; }
 }
 function gfxApplyDraft(){
   const d = gfxDraft;
   setPerfLevel(clamp(d.perf, 0, 2), true, true);     /* базовый пресет: обновление рельефа, лимиты эффектов */
   for(const k of ['particles','glow','extras','shadows','decor','fps']) GFX[k] = d[k];
+  if(d.fpscap >= 0) fpsCapSet(FPSCAP_OPTS[d.fpscap]);
   window.__perfShadow = gfxGlowK();
   gfxSave();
   terrainFrameValid = false;
@@ -20541,7 +21404,7 @@ function accountSet(token, profile){
 async function accountApi(name, payload){
   let response;
   try {
-    response = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload || {}) });
+    response = await fetch(dsApiUrl('/api/' + name), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload || {}) });
   } catch(err) {
     const error = new Error('Сервер недоступен. Попробуй позже.');
     error.network = true;
@@ -20565,7 +21428,7 @@ async function loadLeaderboard(){
   if(leaderboardLoading) return;
   leaderboardLoading=true; leaderboardError=''; renderLeaderboardPanel();
   try {
-    const response=await fetch('/api/leaderboard');
+    const response=await fetch(dsApiUrl('/api/leaderboard'));
     let data;
     try { data=await response.json(); }
     catch(err) { throw new Error('Мировой топ сейчас недоступен. Проверь подключение к серверу.'); }
@@ -21781,21 +22644,35 @@ function dsThemeTick(now){
   if(k >= 1){ DST.from = null; for(const key in to) DST.cur[key] = to[key].slice(); DST.w = {turbo:0,allpick:0,ranked:0}; DST.w[mode] = 1; }
 }
 function dsC(key, a){ const c = (DST.cur || DST_PAL.turbo)[key]; return 'rgba('+Math.round(c[0])+','+Math.round(c[1])+','+Math.round(c[2])+','+(a === undefined ? 1 : a)+')'; }
+const dsBgCache = {cv:null, g:null, t:-1};
 function dsCleanBackdrop(now){
   dsThemeTick(now);
   const q = [1, .6, .4, .25][perfLevel] || .25, W = DST.w;
-  const g=ctx.createLinearGradient(0,0,0,VH);
-  g.addColorStop(0,dsC('bg0')); g.addColorStop(.55,dsC('bg1')); g.addColorStop(1,dsC('bg2'));
-  ctx.fillStyle=g; ctx.fillRect(0,0,VW,VH);
-  ctx.save(); ctx.globalCompositeOperation='lighter';
   const pulse = 1 + W.turbo*.22*Math.sin(now*3.1) + W.ranked*.1*Math.sin(now*1.7);   /* TURBO — пульсирующее, РЕЙТИНГ — ровное свечение */
-  const glows=[[.62,.78,.75,.32],[.85,.2,.55,.14],[.35,.35,.6,.1]];
-  glows.forEach((o,i)=>{
-    const cx=VW*(o[0]+Math.sin(now*.15+i*2)*.03), cy=VH*(o[1]+Math.cos(now*.12+i)*.03), r=Math.max(VW,VH)*o[2];
-    const rg=ctx.createRadialGradient(cx,cy,0,cx,cy,r);
-    rg.addColorStop(0,dsC('glow',o[3]*pulse)); rg.addColorStop(1,'rgba(0,0,0,0)');
-    ctx.fillStyle=rg; ctx.fillRect(0,0,VW,VH);
-  });
+  /* 0.10.8.1: фон (градиент + 3 больших свечения) — это 4 заливки на весь экран каждый кадр. Теперь он рисуется
+     в отдельный холст в половинном разрешении 20 раз в секунду и выводится одной картинкой: выглядит так же
+     (всё размыто и плавно), а меню на слабых устройствах перестаёт лагать. */
+  { const BW = Math.max(16, Math.ceil(VW/2)), BH = Math.max(16, Math.ceil(VH/2)), B = dsBgCache;
+    if(!B.cv){ B.cv = document.createElement('canvas'); B.g = B.cv.getContext('2d'); }
+    if(B.cv.width !== BW || B.cv.height !== BH){ B.cv.width = BW; B.cv.height = BH; B.t = -1; }
+    if(now - B.t > 0.05 || now < B.t){
+      B.t = now; const c = B.g;
+      c.setTransform(BW/VW,0,0,BH/VH,0,0); c.globalCompositeOperation='source-over'; c.globalAlpha=1;
+      const g=c.createLinearGradient(0,0,0,VH);
+      g.addColorStop(0,dsC('bg0')); g.addColorStop(.55,dsC('bg1')); g.addColorStop(1,dsC('bg2'));
+      c.fillStyle=g; c.fillRect(0,0,VW,VH);
+      c.globalCompositeOperation='lighter';
+      const glows=[[.62,.78,.75,.32],[.85,.2,.55,.14],[.35,.35,.6,.1]];
+      glows.forEach((o,i)=>{
+        const cx=VW*(o[0]+Math.sin(now*.15+i*2)*.03), cy=VH*(o[1]+Math.cos(now*.12+i)*.03), r=Math.max(VW,VH)*o[2];
+        const rg=c.createRadialGradient(cx,cy,0,cx,cy,r);
+        rg.addColorStop(0,dsC('glow',o[3]*pulse)); rg.addColorStop(1,'rgba(0,0,0,0)');
+        c.fillStyle=rg; c.fillRect(0,0,VW,VH);
+      });
+    }
+    const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(B.cv, 0, 0, VW, VH); ctx.imageSmoothingEnabled = sm; }
+  ctx.save(); ctx.globalCompositeOperation='lighter';
   const speed = 1 + W.turbo*.9 - W.allpick*.35;
   for(let i=0;i<34;i++){
     const ph=(now*(.03+dsHash(i)*.04)*speed+dsHash(i+50))%1;
@@ -21854,10 +22731,19 @@ function dsCleanBackdrop(now){
     const hl=ctx.createRadialGradient(hx,hy+hr*.1,0,hx,hy+hr*.1,hr*.8); hl.addColorStop(0,dsC('glow',.10*pulse)); hl.addColorStop(1,'rgba(0,0,0,0)');
     ctx.globalCompositeOperation='lighter'; ctx.fillStyle=hl; ctx.fillRect(hx-hr,hy-hr,hr*2,hr*2);
     ctx.restore(); }
-  const v=ctx.createRadialGradient(VW/2,VH/2,Math.min(VW,VH)*.35,VW/2,VH/2,Math.max(VW,VH)*.8);
-  v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(1,'rgba(0,0,0,.65)');
-  ctx.fillStyle=v; ctx.fillRect(0,0,VW,VH);
+  /* виньетка — заранее нарисованная картинка в 1/4 разрешения (была ещё одна градиентная заливка на весь экран) */
+  { const B = dsVigCache, VWq = Math.max(8, Math.ceil(VW/4)), VHq = Math.max(8, Math.ceil(VH/4));
+    if(!B.cv || B.cv.width !== VWq || B.cv.height !== VHq){
+      B.cv = B.cv || document.createElement('canvas'); B.cv.width = VWq; B.cv.height = VHq;
+      const c = B.cv.getContext('2d'); c.setTransform(VWq/VW,0,0,VHq/VH,0,0);
+      const v=c.createRadialGradient(VW/2,VH/2,Math.min(VW,VH)*.35,VW/2,VH/2,Math.max(VW,VH)*.8);
+      v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(1,'rgba(0,0,0,.65)');
+      c.fillStyle=v; c.fillRect(0,0,VW,VH);
+    }
+    const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(B.cv, 0, 0, VW, VH); ctx.imageSmoothingEnabled = sm; }
 }
+const dsVigCache = {cv:null};
 
 /* 0.9.9.6: плашка-кнопка верхней панели главного меню (единый вид для навигации и блока MMR) */
 function dsBarPlate(r,hov,s){
@@ -23617,11 +24503,24 @@ function fx973Post(){ if(window.__fx973) window.__fx973.drawPost(); }
 function fx973Tick(dt){ if(window.__fx973) window.__fx973.tick(dt); }
 
 function loop(now){
+  /* 0.10.7.0: лимит FPS. Пропуск кадра — до любых вычислений; Clock.tick считает dt по реальному времени. */
+  if(FPSCAP.rawLast){ const rd = now - FPSCAP.rawLast; if(rd > 0 && rd < 250){ FPSCAP.rawEma = FPSCAP.rawEma ? FPSCAP.rawEma * 0.95 + rd * 0.05 : rd;
+    /* частота монитора: самые короткие интервалы rAF за последние ~2 с */
+    const iv = FPSCAP.ivs; iv.push(rd); if(iv.length >= 120){ const sorted = iv.slice().sort((a, b) => a - b); const best = sorted[6]; if(best > 2) FPSCAP.hz = Math.min(240, Math.round(1000 / best)); iv.length = 0; } } }
+  FPSCAP.rawLast = now;
+  if(FPSCAP.limit > 0){
+    const capIv = 1000 / FPSCAP.limit;
+    if(!FPSCAP.nextT || now - FPSCAP.nextT > 250) FPSCAP.nextT = now;      /* старт или возврат после паузы/фона */
+    if(now < FPSCAP.nextT - 1.5){ requestAnimationFrame(loop); return; }   /* 1.5 мс допуск на дрожание vsync */
+    FPSCAP.nextT += capIv;
+    if(now >= FPSCAP.nextT) FPSCAP.nextT = now + capIv;                    /* отстали больше чем на кадр — не догоняем пачкой */
+  }
+  const pdFrameStart = PERFD.on ? performance.now() : 0;
+  PS.n = 0;
   try {
     fpsTick(now);
-    let dt = (now - lastTime)/1000;
-    lastTime = now;
-    if(dt > 0.1) dt = 0.1;
+    /* Engine.Clock: dt=0 на первом кадре после потери фокуса/возврата вкладки, потолок 0.1 с */
+    const dt = Engine.Clock.tick(now);
     perfSample(now);
     if(perfRenderScale() !== appliedRenderScale) resize();
 
@@ -23647,18 +24546,29 @@ function loop(now){
       if(!spritesWarmed && window.Hero3D && Hero3D.prewarm && heroes && heroes.length){
         spritesWarmed = true;
         try {
-          const warmList = heroes.map(h => [h.def, h.radius]);
+          /* 0.10.8.2: свой герой — первым (его кадры нужны раньше всех), и с учётом скина — как при отрисовке */
+          const order = heroes.slice().sort((a, b) => (b === playerHero) - (a === playerHero));
+          const warmList = order.map(h => {
+            let d = h.def;
+            try { if(h.skinId && h.skinId !== d.skinId && (SKIN_BY_ID[baseSkin(h.skinId)] || String(h.skinId).indexOf('+') >= 0)) d = h._skinDefCache && h._skinDefCache.skinId === h.skinId ? h._skinDefCache : (h._skinDefCache = {...h.def, skinId:h.skinId}); } catch(err) {}
+            return [d, h.radius];
+          });
           /* 0.8.4: заранее считаем спрайты монстров-крипов (ближний/дальний бой у обеих команд и лесные лагеря) */
           for(const sk of ['t0','t1']) warmList.push([{id:'mon_goblin', skinId:sk, color:'#ffffff'}, 17], [{id:'mon_goblin', skinId:sk, color:'#ffffff'}, 14]);
           warmList.push([{id:'mon_shroom', skinId:'t2', color:'#ffffff'}, 18], [{id:'mon_hound', skinId:'t2', color:'#ffffff'}, 16],
                         [{id:'mon_golem', skinId:'t2', color:'#ffffff'}, 24], [{id:'mon_imp', skinId:'t2r', color:'#ffffff'}, 21]);
           if(heroes.some(h => h.def && h.def.id === 'mo3gi')) for(const sk of ['t0','t1']) warmList.push([{id:'mon_drone', skinId:sk, color:'#ffffff'}, 22]);
           if(heroes.some(h => h.def && h.def.id === 'mo3gi' && baseSkin(h.skinId) === 'mo3giArcana')) for(const sk of ['t0','t1']) warmList.push([{id:'mon_drone_brain', skinId:sk, color:'#ffffff'}, 22]);
+          if(heroes.some(h => h.def && h.def.id === 'sensed')) for(const sk of ['t0','t1']) warmList.push([{id:'sense_robot', skinId:sk, color:'#ffb347'}, 26]);
           Hero3D.prewarm(warmList);
         } catch(err) {}
       }
-      update(dt);
-      fx973Tick(dt);
+      /* Подшаги: при просадке FPS симуляция идёт мелкими шагами ≤1/30 c — снаряды не «телепортируются» сквозь цели */
+      const subN = Engine.Clock.steps(dt), subDt = dt / subN;
+      const pdU = pdT();
+      for(let si = 0; si < subN; si++) update(subDt);
+      pB('s_fx973'); fx973Tick(dt); pX();
+      pdE('update', pdU);
       if(!Number.isFinite(cam.x) || !Number.isFinite(cam.y)){
         cam.x = playerHero && Number.isFinite(playerHero.x) ? playerHero.x : WORLD/2;
         cam.y = playerHero && Number.isFinite(playerHero.y) ? playerHero.y : WORLD/2;
@@ -23677,8 +24587,11 @@ function loop(now){
         try {
           terrainFrameCtx.setTransform(1,0,0,1,0,0);
           terrainFrameCtx.clearRect(0,0,terrainFrameCanvas.width,terrainFrameCanvas.height);
-          terrainFrameCtx.translate(-cam.x + terrainFrameCanvas.width/2, -cam.y + terrainFrameCanvas.height/2);
+          terrainFrameCtx.setTransform(terrainScale,0,0,terrainScale,0,0);
+          terrainFrameCtx.translate(-cam.x + terrainFrameCanvas.width/terrainScale/2, -cam.y + terrainFrameCanvas.height/terrainScale/2);
+          const pdTr = pdT();
           drawTerrain();
+          pdE('terrain', pdTr);
         } finally {
           terrainFrameCtx.setTransform(1,0,0,1,0,0);
           ctx = mainCtx;
@@ -23688,18 +24601,32 @@ function loop(now){
       }
       ctx.save();
       ctx.setTransform(appliedRenderScale,0,0,appliedRenderScale,0,0);
-      ctx.drawImage(terrainFrameCanvas, Math.round(terrainCamX - cam.x - TERRAIN_MARGIN + fx973SX()), Math.round(terrainCamY - cam.y - TERRAIN_MARGIN + fx973SY()));
+      ctx.drawImage(terrainFrameCanvas, Math.round(terrainCamX - cam.x - TERRAIN_MARGIN + fx973SX()), Math.round(terrainCamY - cam.y - TERRAIN_MARGIN + fx973SY()), terrainFrameCanvas.width/terrainScale, terrainFrameCanvas.height/terrainScale);
       ctx.restore();
       drawItemRangePreview();
+      const pdAm = pdT();
       try { drawAmbientWorld(); } catch(err) { console.warn('ambient fx', err); }
+      pdE('ambient', pdAm);
       drawWards();
+      const pdWo = pdT();
       drawWorldObjects();
+      pdE('world', pdWo);
+      const pdFx = pdT();
       fx973World();
+      pdE('fx973', pdFx);
       drawWardPlacement();
       drawBaseOverlay();
       ctx.restore();
+      const pdFg = pdT();
       drawFog();
+      pdE('fog', pdFg);
+      const pdFp = pdT();
       fx973Post();
+      pdE('fx973', pdFp);
+      const pdBl = pdT();
+      if(bloomActive()){ try { Engine.Bloom.apply(ctx, canvas, 0.2); } catch(err) {} }
+      pdE('fog', pdBl);
+      const pdHu = pdT();
       drawMinimap();
       drawHUD();
       drawTouchControls();
@@ -23708,6 +24635,7 @@ function loop(now){
       drawPrematchOverlay();
       drawScoreboard();
       drawMatchIntro();
+      pdE('hud', pdHu);
       if(performance.now() < perfNoticeUntil){
         ctx.save(); ctx.textAlign='center'; ctx.font='bold 13px Segoe UI, Arial';
         const tw=ctx.measureText(perfNoticeText).width+28;
@@ -23732,6 +24660,7 @@ function loop(now){
     ctx.fillText('Восстановление игрового кадра…', VW/2, VH/2);
   } finally {
     try { drawFps(); } catch(err) {}
+    if(PERFD.on){ try { drawPerfDiag(); pdFrame(now, pdFrameStart); } catch(err) {} }
     requestAnimationFrame(loop);
   }
 }
@@ -23752,14 +24681,22 @@ function resize(){
   appliedRenderScale = perfRenderScale();
   canvas.width  = Math.max(1, Math.round(VW * appliedRenderScale));
   canvas.height = Math.max(1, Math.round(VH * appliedRenderScale));
-  fogCanvas.width  = VW;
-  fogCanvas.height = VH;
-  terrainFrameCanvas.width = VW + TERRAIN_MARGIN*2;
-  terrainFrameCanvas.height = VH + TERRAIN_MARGIN*2;
+  Engine.Display.applyCss(canvas, appliedRenderScale);   /* <1 → image-rendering: pixelated (чёткие пиксели вместо «мыла») */
+  fogCanvas.width  = Math.max(1, Math.ceil(VW*FOG_S));
+  fogCanvas.height = Math.max(1, Math.ceil(VH*FOG_S));
+  terrainScale = appliedRenderScale < 1 ? Math.max(0.5, appliedRenderScale) : appliedRenderScale;   /* 0.10.8.1: при пониженном разрешении и рельеф считается в меньшем разрешении */
+  terrainFrameCanvas.width = Math.round((VW + TERRAIN_MARGIN*2) * terrainScale);
+  terrainFrameCanvas.height = Math.round((VH + TERRAIN_MARGIN*2) * terrainScale);
   terrainFrameValid = false;
 }
-window.addEventListener('resize', resize);
+/* ресайз приходит пачками (перетаскивание окна) — пересоздаём буферы не чаще раза в кадр */
+let resizeQueued = false;
+function queueResize(){ if(resizeQueued) return; resizeQueued = true; requestAnimationFrame(() => { resizeQueued = false; resize(); }); }
+window.addEventListener('resize', queueResize);
+window.addEventListener('orientationchange', queueResize);
 resize();
+/* потеря фокуса: сбрасываем «залипшие» клавиши камеры/края экрана/таб-таблицы */
+window.addEventListener('blur', () => { cameraKeys.x = 0; cameraKeys.y = 0; edgePan.x = 0; edgePan.y = 0; scoreboardOpen = false; });
 
 requestAnimationFrame(loop);
 
@@ -23800,6 +24737,13 @@ requestAnimationFrame(loop);
     const candidate = window.__shadowOnlineSocket;
     if(!candidate || candidate === socket) return;
     socket = candidate;
+    /* 0.10.7.1: обработчики сокета меряются как 's_net' (только при включённой диагностике) */
+    const rawOn = socket.on.bind(socket);
+    socket.on = (ev, fn) => rawOn(ev, function(){
+      if(!PERFD.on) return fn.apply(this, arguments);
+      pB('s_net');
+      try { return fn.apply(this, arguments); } finally { pX(); }
+    });
     socket.on('match:begin', beginAuthoritativeMatch);
     socket.on('gameState', state => {
       serverGameState = state;
@@ -24170,7 +25114,7 @@ requestAnimationFrame(loop);
   const originalUpdate = update;
   update = function(){
     originalUpdate.apply(this, arguments);
-    if(authoritativeMode){ applyAuthoritativeState(arguments[0]); sendAttackAnimations(); }
+    if(authoritativeMode){ pB('s_net'); try { applyAuthoritativeState(arguments[0]); sendAttackAnimations(); } finally { pX(); } }
   };
 
   function sendInput(action){
@@ -24390,15 +25334,21 @@ requestAnimationFrame(loop);
     return PHYSICAL_KEY_LETTER[event.code] || (event.key || '').toLowerCase();
   }
   window.addEventListener('keydown', event => {
-    if(!authoritativeMode) return;
+    if(!authoritativeMode || event.repeat) return;      /* автоповтор зажатой клавиши не шлём — сервер помнит, что она нажата */
     sendInput({type:'key', key:onlineKeyFromEvent(event), down:true, angle:playerHero ? playerHero.facing : 0});
   }, true);
   window.addEventListener('keyup', event => {
     if(!authoritativeMode) return;
     sendInput({type:'key', key:onlineKeyFromEvent(event), down:false});
   }, true);
+  /* 0.10.8: угол поворота шлём не чаще 20 раз/с (раньше — на каждое движение мыши, до 500+ пакетов/с) */
+  let lastAimSent = 0;
   canvas.addEventListener('mousemove', () => {
-    if(authoritativeMode && playerHero) sendInput({angle:playerHero.facing});
+    if(!authoritativeMode || !playerHero) return;
+    const t = performance.now();
+    if(t - lastAimSent < 50) return;
+    lastAimSent = t;
+    sendInput({angle:playerHero.facing});
   }, true);
   canvas.addEventListener('mousedown', event => {
     if(!authoritativeMode || !playerHero) return;
@@ -24413,6 +25363,8 @@ requestAnimationFrame(loop);
     // random unexplained damage (including right after spawning). Removed.
   }, true);
   setInterval(() => {
+    pB('s_net');
+    try {
     attachAuthoritativeSocket();
     if(authoritativeMode && playerHero) sendInput({type:'aim', angle:playerHero.facing});
     if(authoritativeMode) sendPlayerPosition();
@@ -24430,6 +25382,7 @@ requestAnimationFrame(loop);
       entry.hidden=!visible;
       entry.style.display=visible?'block':'none';
     }
+    } finally { pX(); }
   }, 50);
 })();
 

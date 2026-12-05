@@ -605,6 +605,7 @@ ICONS.mageHunterManaBurn = {...MH, passive:true, draw(g){ g.orb(50, 62, 24, '#e0
 ICONS.mageHunterBlink = {...MH, draw(g){ [[6, 40, 40], [2, 56, 30], [8, 72, 40]].forEach(l => g.fill('M' + l[0] + ' ' + l[1] + ' L' + (l[0] + l[2]) + ' ' + (l[1] - 2) + ' L' + (l[0] + l[2]) + ' ' + (l[1] + 2) + ' Z', g.lg(l[0], 0, l[0] + l[2], 0, ['rgba(200,140,255,0)', '#d58cff']))); blade(g, 64, 70, 46, .75); blade(g, 64, 70, 46, -.75); g.star(78, 22, 6, '#f0d8ff'); g.star(88, 56, 4, '#f0d8ff'); }};
 ICONS.mageHunterReflect = {...MH, draw(g){ g.both('M10 76 Q10 18 50 18 Q90 18 90 76 Z', g.rg(50, 76, 46, ['rgba(220,160,255,.55)', 'rgba(120,60,220,.3)']), '#e8c8ff', 2.4); g.line('M18 76 Q18 30 50 28', 'rgba(255,255,255,.4)', 2); g.line('M6 40 L30 52 L18 34', '#ffb0b0', 3); g.line('M30 52 L58 30 L82 12', 'rgba(255,230,255,.9)', 3); g.fill('M82 12 L70 14 L78 24 Z', '#fff'); g.star(30, 52, 6, '#fff'); fig(g, 50, 74, .5, '#a080e0', '#2a1050'); }};
 ICONS.mageHunterUlt = {...MH, ult:true, draw(g){ g.glow(50, 50, 42, 'rgba(210,120,255,.7)'); burst(g, 50, 50, 40, 22, 12, '#f0c8ff', '#7a20d0'); g.circ(50, 50, 22, 'rgba(10,4,30,.8)', '#e0b0ff', 2.4); g.line('M42 36 L52 50 L44 62', 'rgba(255,255,255,.7)', 2); g.line('M60 40 L56 52', 'rgba(255,255,255,.5)', 1.6); }};
+ICONS.mageHunterVoidPulse = {...MH, draw(g){ g.glow(50, 50, 44, 'rgba(190,110,255,.7)'); g.circ(50, 50, 38, 'rgba(10,4,30,.55)', '#e0b0ff', 2.2); g.circ(50, 50, 27, null, '#b97aff', 2); g.orb(50, 50, 13, '#e0f4ff', '#4a9aff', '#103a9a'); g.line('M50 8 V22 M50 78 V92 M8 50 H22 M78 50 H92', '#f0c8ff', 3); g.star(24, 24, 4, '#f0c8ff'); g.star(78, 76, 4, '#f0c8ff'); }};
 
 /* --- Ригина --- */
 const RG = {bg:['#2a0a18', '#6a1c3a'], glow:'rgba(255,150,190,.45)'};
@@ -685,6 +686,15 @@ ICONS.vaspGrenades = {...VP, draw(g){ [[50, 30], [26, 64], [74, 64]].forEach((p,
 ICONS.vaspCopies = {...VP, draw(g){ fig(g, 32, 58, 1.2, '#ffc060', '#c06a10'); fig(g, 68, 58, 1.2, '#8ad0ff', '#1c5a9a'); g.star(50, 24, 6, '#fff6c0'); g.line('M40 40 L60 40', 'rgba(255,255,255,.6)', 2); }};
 ICONS.vaspUltimate = {...VP, ult:true, draw(g){ g.glow(50, 50, 42, 'rgba(255,200,80,.55)'); [['#ffe36a', '#b8860a'], ['#ffe36a', '#b8860a'], ['#c08aff', '#5a2a9a'], ['#c08aff', '#5a2a9a'], ['#8ad0ff', '#1c5a9a'], ['#8ad0ff', '#1c5a9a']].forEach((c, i) => { const a = i * Math.PI / 3 - Math.PI / 2; fig(g, 50 + Math.cos(a) * 30, 50 + Math.sin(a) * 28, .62, c[0], c[1]); }); g.star(50, 50, 10, '#fff6c0'); }};
 
+ICONS.vaspDash = {...VP, draw(g){ g.line('M10 70 H58', 'rgba(150,255,100,.35)', 9); g.line('M10 70 H58', 'rgba(220,255,200,.7)', 2.4); [[18, 78], [34, 62], [50, 78]].forEach(p => g.glow(p[0], p[1], 12, 'rgba(120,255,70,.55)')); ['M54 40 L78 62 L54 84', 'M72 40 L96 62 L72 84'].forEach((d, i) => g.line(d, i ? '#ffffff' : '#9dff6a', 6)); fig(g, 40, 38, .7, '#9ae26a', '#2a6a14'); g.star(86, 22, 5, '#e8ffc0'); }};
+
+/* --- Сенсированная --- */
+const SNS = {bg:['#1a1206', '#4a2c0a'], glow:'rgba(255,179,71,.45)'};
+ICONS.sensePassive = {...SNS, draw(g){ g.circ(50, 50, 26, null, '#ffd27a', 3); g.circ(50, 50, 14, null, '#ffb347', 2.4); g.circ(50, 50, 4, '#ff5a3a'); g.line('M50 8 V26 M50 74 V92 M8 50 H26 M74 50 H92', '#ffd27a', 3.5); g.glow(50, 50, 30, 'rgba(255,179,71,.35)'); }};
+ICONS.senseGrenade = {...SNS, draw(g){ g.glow(50, 56, 34, 'rgba(160,255,110,.4)'); g.both('M26 52 Q26 32 50 32 Q74 32 74 52 V64 Q74 82 50 82 Q26 82 26 64 Z', g.lg(26, 32, 74, 82, ['#a0f070', '#3a9a24', '#164a0c']), '#d8ffc0', 2); g.line('M26 54 H74 M50 32 V82', 'rgba(0,40,0,.4)', 2); g.both('M42 20 H58 V32 H42 Z', '#8a8f98', '#e0e4ea', 1.6); g.line('M58 22 Q74 14 80 28', '#e0e4ea', 3); }};
+ICONS.senseRobot = {...SNS, draw(g){ g.glow(50, 52, 40, 'rgba(255,150,40,.4)'); g.line('M50 14 V26', '#ffd27a', 3); g.circ(50, 12, 4, '#ff5a3a'); g.both('M28 30 H72 V56 H28 Z', g.lg(28, 30, 72, 56, ['#7a8a74', '#2f3a2c']), '#e0e4ea', 2); g.both('M34 38 H66 V46 H34 Z', '#9dffcf', '#e8fff4', 1.2); g.both('M24 60 H76 V84 H24 Z', g.lg(24, 60, 76, 84, ['#5a6a54', '#2a3326']), '#e0e4ea', 2); g.circ(50, 72, 6, '#ffb347', '#fff2b0', 1.6); g.line('M24 66 L8 78 M76 66 L92 78', '#ffd27a', 4); g.star(14, 26, 6, '#fff2b0'); g.star(88, 30, 5, '#ffb347'); }};
+ICONS.senseUlt = {...SNS, ult:true, draw(g){ g.glow(50, 50, 44, 'rgba(255,150,40,.5)'); ['M10 70 L48 52', 'M10 54 L48 50', 'M10 38 L48 48'].forEach((d, i) => g.line(d, i === 1 ? '#fff2b0' : '#ffb347', 4)); g.both('M44 40 H92 V58 H44 Z', g.lg(0, 40, 0, 58, ['#7a8290', '#2a2f38']), '#e0e4ea', 2); g.line('M92 49 L100 49', '#ffd27a', 4); g.star(26, 28, 8, '#fff2b0'); g.star(78, 76, 6, '#ffb347'); }};
+
 /* --- Олекс --- */
 const OL = {bg:['#04101c', '#0c3a5a'], glow:'rgba(80,220,255,.4)'};
 ICONS.olexQ = {...OL, draw(g){ [[4, 40, 30], [0, 54, 22]].forEach(l => g.fill('M' + l[0] + ' ' + l[1] + ' L' + (l[0] + l[2]) + ' ' + (l[1] - 1.6) + ' L' + (l[0] + l[2]) + ' ' + (l[1] + 1.6) + ' Z', g.lg(l[0], 0, l[0] + l[2], 0, ['rgba(80,220,255,0)', '#5ae0ff']))); g.glow(58, 48, 30, 'rgba(80,220,255,.6)'); g.both('M30 28 H88 V68 H30 Z', 'rgba(4,20,36,.9)', '#5ae0ff', 2); txt(g, '</>', 59, 48, 22, '#8affb0'); g.line('M30 78 H70', 'rgba(90,224,255,.6)', 2); }};
@@ -703,6 +713,13 @@ ICONS.psihT = {bg:['#1c0608', '#4a1236'], glow:'rgba(255,60,60,.5)', draw(g){
   g.line('M36 56 Q50 66 64 54', '#2a0408', 3); g.fill('M42 59 L44 65 L47 61 Z M54 61 L57 65 L59 58 Z', '#fff');
   g.line('M16 18 L24 26 M84 18 L76 26', '#ffd0d0', 2.6); g.star(18, 56, 4, '#ffb0b0'); g.star(84, 58, 4, '#ffb0b0');
 }};
+
+/* --- Прок --- */
+const PRK = {bg:['#1c140e', '#4a2e16'], glow:'rgba(255,177,59,.45)'};
+ICONS.prokShield = {...PRK, draw(g){ g.glow(50, 50, 40, 'rgba(160,190,230,.45)'); g.both('M50 10 L84 24 V52 C84 72 66 84 50 92 C34 84 16 72 16 52 V24 Z', g.lg(16, 10, 84, 92, ['#d4dce6', '#8a96a6', '#3e4652']), '#eef4fa', 2.2); g.line('M50 18 V84 M24 44 H76', 'rgba(20,24,30,.55)', 3); g.star(50, 44, 9, '#ffd27a'); }};
+ICONS.prokRage = {...PRK, draw(g){ g.glow(50, 52, 38, 'rgba(255,60,40,.55)'); g.both('M50 86 C20 66 18 38 36 28 C42 40 46 38 50 22 C54 38 60 40 64 28 C82 38 80 66 50 86 Z', g.lg(0, 22, 0, 86, ['#ffb13b', '#e0361a', '#6a0a08']), '#ffd9a0', 1.8); g.line('M38 62 H62', '#2a0a06', 3); g.line('M84 14 V34 M74 24 H94', '#fff2b0', 3); }};
+ICONS.prokShock = {...PRK, draw(g){ g.glow(50, 50, 40, 'rgba(255,200,90,.5)'); g.circ(50, 50, 12, g.rg(50, 50, 12, ['#fff6c8', '#ffb13b', '#c85a10']), '#fff2b0', 2); [26, 38].forEach((r, i) => g.circ(50, 50, r, null, i ? 'rgba(255,177,59,.5)' : '#ffd27a', i ? 2 : 3)); g.line('M50 8 V20 M50 80 V92 M8 50 H20 M80 50 H92', '#fff2b0', 3); }};
+ICONS.prokUlt = {...PRK, ult:true, glow:'rgba(255,60,40,.55)', draw(g){ g.glow(50, 50, 44, 'rgba(255,90,40,.55)'); g.circ(50, 50, 30, null, '#ff6a3a', 3); g.circ(50, 50, 18, null, '#ffd27a', 2.4); g.circ(50, 50, 5, '#ff3a2a'); g.line('M50 6 V28 M50 72 V94 M6 50 H28 M72 50 H94', '#fff2b0', 3.5); g.both('M50 50 L50 20 A30 30 0 0 1 76 65 Z', 'rgba(255,60,40,.55)', '#ffb13b', 1.6); }};
 
 /* ---------- кэш и рамка ---------- */
 function frame(c, spec){
