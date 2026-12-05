@@ -4,7 +4,7 @@
    показывает готовую картинку. Модель собирается теми же файлами, что и в основном потоке. */
 /* заглушки для части update01007.js, которая в потоке не нужна (скины магазина) */
 self.SKIN_DEFS = []; self.SKIN_BY_ID = {};
-importScripts('../../hero3d.js?v=0.10.8.1', '../../demon3d.js?v=0.10.0', '../../update01005.js?v=0.10.8.1', '../../update01007.js?v=0.10.0.7');
+importScripts('../../hero3d.js?v=0.10.9', '../../demon3d.js?v=0.10.0', '../../update01005.js?v=0.10.8.1', '../../update01007.js?v=0.10.0.7');
 self.onmessage = function(e){
   const d = e.data;
   if(!d || d.t !== 'demon') return;

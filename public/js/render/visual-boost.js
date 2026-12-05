@@ -91,7 +91,7 @@ function drawLighting(){
   /* башни и трон — свет своей команды */
   for(const u of units){
     if(u.dead || (u.type !== 'tower' && u.type !== 'ancient') || u.alive === false) continue;
-    put(u.x, u.y, u.type === 'ancient' ? 420 : 300, TEAM_LIGHT[u.team === 0 ? 0 : 1], 0.45);
+    put(u.x, u.y, u.type === 'ancient' ? 420 : 300, TEAM_LIGHT[u.team === 0 ? 0 : 1], 0.28);   /* 0.10.9: мягче — у светлых баз пересвечивало */
   }
   for(const p of projectiles){ if(!p.dead) put(p.x, p.y, Math.max(70, (p.radius || 6) * 12), p.color || '#ffffff', p.isSpell ? 0.75 : 0.45); }
   for(const a of aoes){ if(!a.dead) put(a.x, a.y, (a.radius || 100) * 1.25, a.color || '#ffcc66', 0.55 * Math.max(0, 1 - (a.t || 0) / ((a.delay || 0) + (a.life || 0.45) + 0.001))); }
@@ -133,7 +133,7 @@ function drawLighting(){
   ctx.drawImage(mx, 0, 0, VW, VH);
   /* «излучающий» проход: только сами пятна света слегка подсвечивают картинку (фон не засвечивается) */
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = level() === 0 ? 0.16 : 0.11;
+  ctx.globalAlpha = level() === 0 ? 0.1 : 0.07;
   ctx.drawImage(cv, 0, 0, VW, VH);
   ctx.restore();
 }
@@ -220,8 +220,23 @@ if(typeof drawUnitSafely === 'function'){
       ctx.drawImage(glowSprite(u.team === 0 ? 'rgba(120,220,255,1)' : 'rgba(255,110,90,1)'), u.x - rr, u.y + (u.radius || 22) * 0.55 - rr * 0.42, rr * 2, rr * 0.84);
       ctx.restore();
     }
-    if(sx === 1 && sy === 1) return origDraw(u);
+    /* 0.10.8.2: «вес» удара — ближник делает выпад к цели и пружинит, дальник чуть отдаёт назад при выстреле */
+    let lx = 0, ly = 0;
+    if((u.type === 'hero' || u.type === 'creep') && u.isAttacking && !u.dead && Number.isFinite(u.attackAnimProgress)){
+      const p = Math.max(0, Math.min(1, u.attackAnimProgress));
+      const ang = Number.isFinite(u.attackAngle) ? u.attackAngle : (u.facing || 0);
+      const melee = u.type === 'hero' ? isMelee(u) : !u.ranged;
+      /* замах (0–0.35) — лёгкий откат и сжатие, удар (0.35–0.6) — рывок, потом возврат */
+      const wind = p < 0.35 ? p / 0.35 : 0, hit = p >= 0.35 && p < 0.6 ? (p - 0.35) / 0.25 : 0, back = p >= 0.6 ? 1 - (p - 0.6) / 0.4 : 0;
+      const push = melee ? (-2.5 * Math.sin(wind * Math.PI / 2) + 9 * Math.sin(hit * Math.PI / 2) + 9 * back * (p >= 0.6 ? 1 : 0)) : (-3.5 * Math.sin(Math.min(1, hit + back) * Math.PI));
+      const k = u.type === 'creep' ? 0.6 : 1;
+      lx = Math.cos(ang) * push * k; ly = Math.sin(ang) * push * k * 0.7;
+      if(melee && wind > 0){ sx *= 1 + 0.035 * wind; sy *= 1 - 0.04 * wind; }
+      if(melee && hit > 0){ sx *= 1 - 0.03 * (1 - hit); sy *= 1 + 0.05 * (1 - hit); }
+    }
+    if(sx === 1 && sy === 1 && lx === 0 && ly === 0) return origDraw(u);
     ctx.save();
+    if(lx || ly) ctx.translate(lx, ly);
     /* опорная точка — «ноги» бойца, чтобы он не отрывался от земли */
     const fy = u.y + (u.radius || 18) * 0.6;
     ctx.translate(u.x, fy); ctx.scale(sx, sy); ctx.translate(-u.x, -fy);

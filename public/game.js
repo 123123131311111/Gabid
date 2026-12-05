@@ -41,7 +41,7 @@ let perfNoticeText = '', perfNoticeUntil = 0, perfLastCheck = 0, perfFrameCount 
 function perfLite(){ return perfLevel >= 3; }
 let appliedRenderScale = 1;
 /* в меню разрешение полное (текст читаем), мыло включается только в матче */
-const DRS = {k:1, min:0.6, good:0};   /* динамическое разрешение, см. perfSample */
+const DRS = {k:1, min:0.75, good:0};   /* 0.10.8.2: не ниже 75% — дальше картинка заметно «мылится» */   /* динамическое разрешение, см. perfSample */
 function perfRenderScale(){
   const base = Engine.Display.scale(perfLevel, gameState !== 'menu');
   if(gameState === 'menu' || perfLevel >= 3 || DRS.k >= 1) return base;
@@ -82,15 +82,16 @@ function perfSample(now){
   const fps = perfFrameCount * 1000 / span;
   perfFrameCount = 0; perfLastCheck = now;
   if(span > 6000) return;                       /* вкладка была в фоне — замер недостоверен */
-  const target = FPSCAP.limit === 30 ? 28 : 40;
+  const hz = Math.max(30, Math.min(FPSCAP.limit || 1e9, FPSCAP.hz || 60));
+  const target = FPSCAP.limit === 30 ? 28 : (hz >= 100 ? 58 : 50);   /* 0.10.8.2: держим ≥60 (на 60 Гц мониторе — ≥50) */
   if(fps < target){
     DRS.good = 0;
-    if(fps < target*0.5 && perfLevel < 3){ setPerfLevel(perfLevel + 1); DRS.k = perfLevel >= 3 ? 1 : 0.7; }   /* сильные лаги — сразу ступенька вниз */
+    if(fps < target*0.5 && perfLevel < 3){ setPerfLevel(perfLevel + 1); DRS.k = perfLevel >= 3 ? 1 : 0.8; }   /* сильные лаги — сразу ступенька вниз */
     else if(perfLevel < 3 && DRS.k > DRS.min + 0.001){ DRS.k = Math.max(DRS.min, +(DRS.k - (fps < target*0.6 ? 0.2 : 0.1)).toFixed(2)); }
-    else if(perfLevel < 2){ setPerfLevel(perfLevel + 1); DRS.k = 0.8; }
+    else if(perfLevel < 2){ setPerfLevel(perfLevel + 1); DRS.k = 0.85; }
     else if(perfLevel === 2 && fps < target*0.6){ setPerfLevel(3); DRS.k = 1; }
   } else {
-    const ceil = FPSCAP.limit > 0 ? FPSCAP.limit * 0.93 : 70;
+    const ceil = hz * 0.9;
     if(fps >= ceil && DRS.k < 1 && ++DRS.good >= 2){ DRS.k = Math.min(1, +(DRS.k + 0.1).toFixed(2)); DRS.good = 0; }
   }
 }
@@ -103,13 +104,22 @@ window.addEventListener('keydown', e => {
    Пропускаем «лишние» rAF-кадры ДО Engine.Clock.tick: dt при этом считается по реальному времени, поэтому
    игровое время, физика и подшаги (Clock.steps) не меняются. Сетевая синхронизация идёт через setInterval и не затронута.
    Сменить: Shift+F9 (60 → 30 → без лимита), значение хранится в localStorage 'dota-sens-fpscap'. */
-const FPSCAP = { limit:60, nextT:0, rawLast:0, rawEma:0 };
+/* 0.10.8.2: по умолчанию лимита нет — игра идёт с частотой монитора (120/144 Гц и выше), раньше был жёсткий потолок 60.
+   Выбор в «Расширенной графике» → «ЛИМИТ FPS» (или Shift+F9). Старое значение 60 «по умолчанию» один раз сбрасывается. */
+const FPSCAP_OPTS = [30, 60, 120, 144, 0];
+const FPSCAP = { limit:0, nextT:0, rawLast:0, rawEma:0, hz:60, ivs:[] };
 try {
   const sv = localStorage.getItem('dota-sens-fpscap');
-  if(sv !== null){ const v = parseInt(sv, 10); if(v === 0 || v === 30 || v === 60) FPSCAP.limit = v; }
+  const migrated = localStorage.getItem('dota-sens-fpscap-v2');
+  if(sv !== null){ const v = parseInt(sv, 10); if(FPSCAP_OPTS.includes(v)) FPSCAP.limit = v; }
+  if(!migrated){ if(FPSCAP.limit === 60) FPSCAP.limit = 0; localStorage.setItem('dota-sens-fpscap-v2', '1'); localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); }
 } catch(err) {}
+function fpsCapSet(v){
+  FPSCAP.limit = FPSCAP_OPTS.includes(v) ? v : 0; FPSCAP.nextT = 0;
+  try { localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); } catch(err) {}
+}
 function fpsCapCycle(){
-  FPSCAP.limit = FPSCAP.limit === 60 ? 30 : (FPSCAP.limit === 30 ? 0 : 60);
+  FPSCAP.limit = FPSCAP_OPTS[(FPSCAP_OPTS.indexOf(FPSCAP.limit) + 1) % FPSCAP_OPTS.length];
   FPSCAP.nextT = 0;
   try { localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); } catch(err) {}
 }
@@ -15139,7 +15149,7 @@ function drawUnit(u){
       ctx.globalAlpha=0.4;
     }
   }
-  if(FX_3D && !perfLite()){ if(GFX.shadows) draw3DShadow(u); if(u.type==='tower'||u.type==='ancient'||u.type==='barracks') draw3DExtrude(u); }
+  if(FX_3D && !perfLite() && !(u.type==='barracks' && window.drawBarracksModel)){ if(GFX.shadows) draw3DShadow(u); if(u.type==='tower'||u.type==='ancient'||u.type==='barracks') draw3DExtrude(u); }
 
   if(walkableUnit && u.moving){
     const facing = u.facing || 0;
@@ -15334,6 +15344,8 @@ function drawUnit(u){
     /* тело уже нарисовано выше */
   } else if(u.type === 'tower' || u.type === 'ancient'){
     drawStructureModel(u, col);
+  } else if(u.type === 'barracks' && window.drawBarracksModel && drawBarracksModel(u)){
+    /* 0.10.8.2: новое здание казарм — js/render/barracks-model.js */
   } else if(u.type === 'barracks'){
     const barracksGradient=ctx.createLinearGradient(-u.radius,-u.radius,u.radius,u.radius);
     barracksGradient.addColorStop(0,u.team===0?'#8fb8c4':'#a65e68');
@@ -20444,14 +20456,15 @@ const GFX_ROWS = [
   {key:'extras', label:'ДОП. ЭФФЕКТЫ (следы, ауры)', opts:['Минимум','Упрощённые','Полные']},
   {key:'shadows', label:'ТЕНИ ЮНИТОВ', opts:['Выкл','Вкл']},
   {key:'decor', label:'ДЕКОР. ОКРУЖЕНИЕ (туман)', opts:['Выкл','Вкл']},
-  {key:'fps', label:'ПОКАЗЫВАТЬ FPS', opts:['Выкл','Вкл']}
+  {key:'fps', label:'ПОКАЗЫВАТЬ FPS', opts:['Выкл','Вкл']},
+  {key:'fpscap', label:'ЛИМИТ FPS', opts:['30','60','120','144','Нет']}
 ];
-function gfxOpenPanel(){ gfxDraft = Object.assign({perf:clamp(perfLevel,0,2)}, GFX); gfxPanelOpen = true; }
+function gfxOpenPanel(){ gfxDraft = Object.assign({perf:clamp(perfLevel,0,2)}, GFX, {fpscap:Math.max(0, FPSCAP_OPTS.indexOf(FPSCAP.limit))}); gfxPanelOpen = true; }
 function gfxPresetOf(d){   /* какой пресет соответствует черновику (−1 — свои значения) */
   for(let i = 0; i < 3; i++){ const pv = GFX_PRESETS[i]; if(['particles','glow','extras','shadows','decor'].every(k => d[k] === pv[k])) return 2 - i; }
   return -1;
 }
-function gfxRowValue(row){ return row.key === 'preset' ? gfxPresetOf(gfxDraft) : (row.key === 'extras' ? 2 - gfxDraft.extras : gfxDraft[row.key]); }   /* extras хранится как 0 = полные, в панели порядок «Минимум → Полные» */
+function gfxRowValue(row){ if(row.key === 'fpscap') return gfxDraft.fpscap; return row.key === 'preset' ? gfxPresetOf(gfxDraft) : (row.key === 'extras' ? 2 - gfxDraft.extras : gfxDraft[row.key]); }   /* extras хранится как 0 = полные, в панели порядок «Минимум → Полные» */
 function gfxPanelLayout(panel){
   const top = panel.y + 92, bottom = panel.y + panel.h - 74;
   const rowH = clamp(Math.floor((bottom - top) / GFX_ROWS.length), 34, 52);
@@ -20466,18 +20479,20 @@ function gfxPanelClick(mx, my){
   const L = gfxPanelLayout(menuSettingsPanel());
   const inR = r => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
   for(const r of L.rows) for(const sg of r.segs) if(inR(sg)){
-    if(r.row.key === 'preset') Object.assign(gfxDraft, GFX_PRESETS[2 - sg.k], {perf:2 - sg.k, fps:gfxDraft.fps});
+    if(r.row.key === 'fpscap') gfxDraft.fpscap = sg.k;
+    else if(r.row.key === 'preset') Object.assign(gfxDraft, GFX_PRESETS[2 - sg.k], {perf:2 - sg.k, fps:gfxDraft.fps});
     else gfxDraft[r.row.key] = r.row.key === 'extras' ? 2 - sg.k : sg.k;
     return;
   }
   if(inR(L.apply)){ gfxApplyDraft(); return; }
-  if(inR(L.reset)){ Object.assign(gfxDraft, GFX_PRESETS[0], {perf:0, fps:0}); return; }
+  if(inR(L.reset)){ Object.assign(gfxDraft, GFX_PRESETS[0], {perf:0, fps:0, fpscap:4}); return; }
   if(inR(L.back)){ gfxPanelOpen = false; }
 }
 function gfxApplyDraft(){
   const d = gfxDraft;
   setPerfLevel(clamp(d.perf, 0, 2), true, true);     /* базовый пресет: обновление рельефа, лимиты эффектов */
   for(const k of ['particles','glow','extras','shadows','decor','fps']) GFX[k] = d[k];
+  if(d.fpscap >= 0) fpsCapSet(FPSCAP_OPTS[d.fpscap]);
   window.__perfShadow = gfxGlowK();
   gfxSave();
   terrainFrameValid = false;
@@ -24489,7 +24504,9 @@ function fx973Tick(dt){ if(window.__fx973) window.__fx973.tick(dt); }
 
 function loop(now){
   /* 0.10.7.0: лимит FPS. Пропуск кадра — до любых вычислений; Clock.tick считает dt по реальному времени. */
-  if(FPSCAP.rawLast){ const rd = now - FPSCAP.rawLast; if(rd > 0 && rd < 250) FPSCAP.rawEma = FPSCAP.rawEma ? FPSCAP.rawEma * 0.95 + rd * 0.05 : rd; }
+  if(FPSCAP.rawLast){ const rd = now - FPSCAP.rawLast; if(rd > 0 && rd < 250){ FPSCAP.rawEma = FPSCAP.rawEma ? FPSCAP.rawEma * 0.95 + rd * 0.05 : rd;
+    /* частота монитора: самые короткие интервалы rAF за последние ~2 с */
+    const iv = FPSCAP.ivs; iv.push(rd); if(iv.length >= 120){ const sorted = iv.slice().sort((a, b) => a - b); const best = sorted[6]; if(best > 2) FPSCAP.hz = Math.min(240, Math.round(1000 / best)); iv.length = 0; } } }
   FPSCAP.rawLast = now;
   if(FPSCAP.limit > 0){
     const capIv = 1000 / FPSCAP.limit;
@@ -24529,7 +24546,13 @@ function loop(now){
       if(!spritesWarmed && window.Hero3D && Hero3D.prewarm && heroes && heroes.length){
         spritesWarmed = true;
         try {
-          const warmList = heroes.map(h => [h.def, h.radius]);
+          /* 0.10.8.2: свой герой — первым (его кадры нужны раньше всех), и с учётом скина — как при отрисовке */
+          const order = heroes.slice().sort((a, b) => (b === playerHero) - (a === playerHero));
+          const warmList = order.map(h => {
+            let d = h.def;
+            try { if(h.skinId && h.skinId !== d.skinId && (SKIN_BY_ID[baseSkin(h.skinId)] || String(h.skinId).indexOf('+') >= 0)) d = h._skinDefCache && h._skinDefCache.skinId === h.skinId ? h._skinDefCache : (h._skinDefCache = {...h.def, skinId:h.skinId}); } catch(err) {}
+            return [d, h.radius];
+          });
           /* 0.8.4: заранее считаем спрайты монстров-крипов (ближний/дальний бой у обеих команд и лесные лагеря) */
           for(const sk of ['t0','t1']) warmList.push([{id:'mon_goblin', skinId:sk, color:'#ffffff'}, 17], [{id:'mon_goblin', skinId:sk, color:'#ffffff'}, 14]);
           warmList.push([{id:'mon_shroom', skinId:'t2', color:'#ffffff'}, 18], [{id:'mon_hound', skinId:'t2', color:'#ffffff'}, 16],
