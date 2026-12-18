@@ -10,15 +10,17 @@ const path = require('path');
 const fs = require('fs');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const express = require('express');
+/* библиотеки: обычные из node_modules, а если хостинг не выполнил npm install — вшитая копия server-libs.js */
+const lib = require('./libs');
+const express = lib('express');
 const http = require('http');
-const { Server } = require('socket.io');
+const { Server } = lib('socket.io');
 const accounts = require('./accounts');
 const MAP = require('./public/js/data/map-layout.js');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { pingInterval:5000, pingTimeout:8000, maxHttpBufferSize:2e5, perMessageDeflate:false, cors:{ origin:true, methods:['GET','POST'] } });
+const io = new Server(server, { pingInterval:5000, pingTimeout:8000, maxHttpBufferSize:2e5, serveClient:false, perMessageDeflate:false, cors:{ origin:true, methods:['GET','POST'] } });
 const PORT = process.env.PORT || 3000;
 accounts.connect().catch(() => console.error('accounts: MongoDB unavailable; account API will retry when requested'));
 

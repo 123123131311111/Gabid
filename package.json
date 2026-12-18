@@ -1,36 +1,15 @@
 {
-  "name": "dotasense-desktop",
-  "productName": "DotaSense",
-  "version": "0.11.0",
-  "description": "DotaSense — скачиваемая версия игры (онлайн через игровой сервер)",
-  "main": "main.js",
+  "name": "shadow-rampage-3v3",
+  "version": "0.13.0",
   "private": true,
+  "description": "Standalone Shadow Rampage 3v3 HTML5 game",
+  "main": "server.js",
   "scripts": {
-    "prepare-game": "node prepare.js",
-    "start": "node prepare.js && electron .",
-    "dist": "node prepare.js && electron-builder --win portable nsis",
-    "dist:mac": "node prepare.js && electron-builder --mac dmg",
-    "dist:linux": "node prepare.js && electron-builder --linux AppImage"
+    "start": "node server.js"
   },
- "dependencies": {
+  "dependencies": {
     "express": "^4.21.2",
-    "socket.io": "^4.8.1",
-    "mongoose": "^8.9.0"
-  },
-  "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8",
-    "socket.io-client": "^4.8.1"
-  },
-  "build": {
-    "appId": "com.chipq.dotasense",
-    "productName": "DotaSense",
-    "files": ["main.js", "game/**/*"],
-    "extraResources": [{ "from": "server.json", "to": "server.json" }],
-    "win": { "target": ["portable", "nsis"] },
-    "portable": { "artifactName": "DotaSense-${version}-portable.exe" },
-    "nsis": { "artifactName": "DotaSense-${version}-setup.exe", "oneClick": false, "allowToChangeInstallationDirectory": true },
-    "mac": { "target": "dmg", "category": "public.app-category.games" },
-    "linux": { "target": "AppImage", "category": "Game" }
+    "mongoose": "^8.18.0",
+    "socket.io": "^4.8.1"
   }
 }
