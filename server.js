@@ -1,45 +1,62 @@
+'use strict';
+/* DotaSense 0.11.0 — сервер: раздача файлов, аккаунты, лобби и матч.
+   Как устроен онлайн:
+   - у каждого игрока есть постоянный id и ключ: обрыв связи или F5 возвращают его в тот же матч;
+   - своим героем управляет сам игрок (его клиент — источник правды о позиции, HP и смерти);
+   - крипов, лес, Рошана, башни и ботов считает один клиент — «хост мира»; остальные видят то же самое.
+     Хост вышел или завис — мир сразу подхватывает другой игрок;
+   - сервер хранит HP строений, счёт, часы матча, варды и снимки героев для возвращения. */
 const path = require('path');
+const fs = require('fs');
+const zlib = require('zlib');
+const crypto = require('crypto');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const accounts = require('./accounts');
+const MAP = require('./public/js/data/map-layout.js');
 
 const app = express();
 const server = http.createServer(app);
-/* 0.10.8: CORS — к серверу подключается и сайт, и скачанное приложение (у него другой origin) */
-const io = new Server(server, { pingInterval: 10000, pingTimeout: 20000, cors: { origin: true, methods: ['GET', 'POST'] } });
+const io = new Server(server, { pingInterval:5000, pingTimeout:8000, maxHttpBufferSize:2e5, perMessageDeflate:false, cors:{ origin:true, methods:['GET','POST'] } });
 const PORT = process.env.PORT || 3000;
 accounts.connect().catch(() => console.error('accounts: MongoDB unavailable; account API will retry when requested'));
+
+/* true — без аккаунта можно играть в обычных лобби как «Гость-1234»; в рейтинг гостей не пускает */
+const ALLOW_GUESTS = true;
 const SLOTS_PER_TEAM = 4;
 const MAX_SLOTS = SLOTS_PER_TEAM * 2;
 const MODE_SIZES = {'1v1':1,'2v2':2,'3v3':3,'4v4':4};
 const RULESETS = ['turbo','allpick'];
-const WORLD_SIZE = 6500;
-const TICK_RATE = 30;
-const MAP_SCALE = 1.846;
-const mapPoint = (x,y) => ({x:(x-1800)*MAP_SCALE+WORLD_SIZE/2,y:(y-1800)*MAP_SCALE+WORLD_SIZE/2});
-const BASES = [{x:480,y:3120},{x:3120,y:480}].map(base => mapPoint(base.x,base.y));
-const SPAWN_RADIUS = 70;
+const WORLD_SIZE = MAP.WORLD;
+const BASES = MAP.bases;
+const TICK_MS = 50;               /* 20 раз в секунду */
+const AWAY_AFTER = 4000;          /* через сколько мс после обрыва героем начинает играть бот */
+const LOBBY_GRACE = 15000;        /* сколько держим место в лобби после обрыва */
+const EMPTY_ROOM_TTL = 60000;     /* матч без единого игрока живёт ещё минуту */
+const HOST_STALL = 6000;          /* хост мира молчит дольше — передаём мир другому */
+const RANKED_TOWER_HP = 2.1;
 const HERO_IDS = ['pyro','warlord','grisha','golly','sasych','ilya','malit','arcady','illusionist','shadow','electricGosha','mo3gi','tribupainer','mageHunter','regina','yosyp','dawnMaiden','exileKnight','juvsyut','chip','savely','juggernaut','earthshaker','sniper','vaspassir','virsudi','olex','sensed','psih','marin','vyselki','prok'];
-const DEFAULT_HEROES = ['shadow','ilya','golly','pyro','warlord','grisha'];
-const makeTowerId = (team, lane, tier, base = false) => base ? `ancient:${team}` : `tower:${team}:${lane}:${tier}`;
-const TOWER_SPOTS = [
-  {team:0,lane:0,tier:1,x:1550,y:2050},{team:0,lane:0,tier:2,x:1040,y:2560},
-  {team:0,lane:1,tier:1,x:445,y:1600},{team:0,lane:1,tier:2,x:480,y:2350},
-  {team:0,lane:2,tier:1,x:1600,y:3120},{team:0,lane:2,tier:2,x:1000,y:3120},
-  {team:1,lane:0,tier:1,x:2000,y:1600},{team:1,lane:0,tier:2,x:2560,y:1040},
-  {team:1,lane:1,tier:1,x:2600,y:485},{team:1,lane:1,tier:2,x:2940,y:498},
-  {team:1,lane:2,tier:1,x:3110,y:3100},{team:1,lane:2,tier:2,x:3220,y:800}
-];
-/* Баланс башен (те же числа в public/game.js → TOWER_BAL) */
-const TOWER_BAL = {dmg:66, atkTime:1.15, rangeT1:720, rangeT2:680, ancientDmg:190, rankedHpMul:2.1};
-/* 0.10.8: «Закалка» ближников — −15% урона от башен (то же в public/js/data/balance-0108.js) */
-const MELEE_HEROES = new Set(['malit','exileKnight','warlord','sasych','mageHunter','juvsyut','earthshaker','psih','ilya','regina','dawnMaiden','savely','juggernaut','virsudi','vyselki','yosyp','electricGosha','shadow']);
-const MELEE_TOWER_MUL = 0.85;
-const rooms = Object.create(null);
-const socketRooms = new Map();
-let nextBulletId = 1;
 
+const rooms = Object.create(null);
+const playerRoom = new Map();     /* id игрока -> комната */
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const num = (v, lo, hi, d=0) => Number.isFinite(v) ? clamp(v, lo, hi) : d;
+const makeRoomId = () => { let id; do { id = Math.random().toString(36).slice(2, 8).toUpperCase(); } while(id.length < 6 || rooms[id]); return id; };
+const pidOf = socket => socket.data.pid || null;
+const roomOf = socket => rooms[playerRoom.get(pidOf(socket))];
+const toPlayer = (id, ...args) => { const p = rooms[playerRoom.get(id)]?.players[id]; if(p && p.sid) io.to(p.sid).emit(...args); };
+
+/* Частые сообщения (позиции, мир): если у игрока забит канал — пропускаем ему этот кадр, а не копим очередь */
+function stream(room, ev, data, exceptSid){
+  for(const p of humansOf(room)){
+    if(!p.sid || p.sid === exceptSid) continue;
+    const s = io.sockets.sockets.get(p.sid);
+    if(s && s.conn.writeBuffer.length < 12) s.emit(ev, data);
+  }
+}
+
+/* ===================== HTTP ===================== */
 app.use('/api', (req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -47,20 +64,50 @@ app.use('/api', (req, res, next) => {
   if(req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
-app.get('/api/healthz', (_req, res) => res.json({ status: 'ok' }));
+app.get('/api/healthz', (_req, res) => res.json({ status:'ok' }));
 app.use((req, res, next) => { if(!accounts.handle(req, res)) next(); });
-app.use(express.static(path.join(__dirname, 'public'), {
-  setHeaders(res, filePath){
-    if(/\.(?:html|js|css)$/i.test(filePath)) res.setHeader('Cache-Control', 'no-store');
-  }
-}));
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const makeRoomId = () => Math.random().toString(36).slice(2, 8).toUpperCase();
-const roomOf = socket => rooms[socketRooms.get(socket.id)];
+/* Сжатие + кэш. Версия каждого файла (?v=) считается из его содержимого, поэтому браузер качает игру один раз,
+   а после любой правки файла сам берёт новую — руками ничего менять не надо. */
+const PUB = path.join(__dirname, 'public');
+const TYPES = {'.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.html':'text/html; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'};
+const fileCache = new Map();
+function textFile(rel){
+  const file = path.join(PUB, rel);
+  if(!file.startsWith(PUB + path.sep)) return null;
+  let st; try { st = fs.statSync(file); } catch(_) { return null; }
+  if(!st.isFile()) return null;
+  const isHtml = rel.endsWith('.html'), old = fileCache.get(rel);
+  if(old && old.m === st.mtimeMs && !isHtml) return old;
+  let body = fs.readFileSync(file);
+  if(isHtml) body = Buffer.from(body.toString('utf8').replace(/(src|href)="(\.\/[^"?]+\.(?:js|css))(?:\?[^"]*)?"/g, (m, at, u) => { const f = textFile(u.slice(2)); return f ? at + '="' + u + '?v=' + f.tag + '"' : m; }));
+  const tag = crypto.createHash('sha1').update(body).digest('hex').slice(0, 12);
+  if(old && old.tag === tag){ old.m = st.mtimeMs; return old; }
+  const entry = {m:st.mtimeMs, tag, body, gz:zlib.gzipSync(body, {level:7}), br:null, type:TYPES[path.extname(rel)]};
+  zlib.brotliCompress(body, {params:{[zlib.constants.BROTLI_PARAM_QUALITY]:9}}, (err, br) => { if(!err) entry.br = br; });
+  fileCache.set(rel, entry);
+  return entry;
+}
+app.use((req, res, next) => {
+  if(req.method !== 'GET' && req.method !== 'HEAD') return next();
+  let rel; try { rel = decodeURIComponent(req.path).slice(1) || 'index.html'; } catch(_) { return next(); }
+  if(!TYPES[path.extname(rel)]) return next();
+  const f = textFile(path.normalize(rel)); if(!f) return next();
+  const enc = String(req.headers['accept-encoding'] || ''), etag = '"' + f.tag + '"';
+  res.setHeader('Content-Type', f.type); res.setHeader('ETag', etag); res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('Cache-Control', req.query.v === f.tag ? 'public, max-age=31536000, immutable' : 'no-cache');
+  if(req.headers['if-none-match'] === etag) return res.status(304).end();
+  let out = f.body;
+  if(f.br && /\bbr\b/.test(enc)){ out = f.br; res.setHeader('Content-Encoding', 'br'); }
+  else if(/\bgzip\b/.test(enc)){ out = f.gz; res.setHeader('Content-Encoding', 'gzip'); }
+  res.setHeader('Content-Length', out.length);
+  req.method === 'HEAD' ? res.end() : res.end(out);
+});
+app.use(express.static(PUB, { maxAge:'7d' }));
 
+/* ===================== ЛОББИ ===================== */
 function createRoom(hostId, hostNick=''){
-  const room = {id:makeRoomId(), hostId, started:false, players:Object.create(null), bullets:[],
-    settings:{name:(hostNick ? 'Лобби ' + hostNick : 'Лобби').slice(0,28), mode:'3v3', ruleset:'turbo', fillBots:false, ranked:false}};
+  const room = {id:makeRoomId(), hostId, started:false, over:false, players:Object.create(null), emptyAt:0,
+    settings:{name:(hostNick ? 'Лобби ' + hostNick : 'Лобби').slice(0,28), mode:'3v3', ruleset:'turbo', fillBots:true, ranked:false}};
   rooms[room.id] = room;
   return room;
 }
@@ -78,6 +125,7 @@ function createLobbyPlayer(id, slot, identity={}){
   const frame = ['iron','veteran','dominion','legend'].includes(identity.frame) ? identity.frame : 'iron';
   return {
     id, slot, team:slot < 0 ? -1 : slotTeam(slot), bot:false, hero:null,
+    key:crypto.randomBytes(12).toString('hex'), sid:null, offAt:0, away:false, left:false,
     nick:typeof identity.nick === 'string' ? identity.nick.slice(0,16) : '',
     title:typeof identity.title === 'string' ? identity.title.slice(0,32) : '',
     frame
@@ -112,457 +160,129 @@ function repackRoom(room){
     if(Number.isInteger(slot)){ player.slot = slot; player.team = slotTeam(slot); }
   }
 }
+const publicPlayer = p => ({id:p.id, slot:p.slot, team:p.team, bot:!!p.bot, hero:p.hero, heroId:p.hero, nick:p.nick, title:p.title, frame:p.frame, away:!!p.away});
 function lobbyPayload(room){
   return {roomId:room.id, hostId:room.hostId, started:room.started, settings:{...room.settings}, teamSize:teamSize(room),
-    players:Object.values(room.players).map(player => ({...player}))};
+    players:Object.values(room.players).map(publicPlayer)};
 }
 function emitLobby(room){ io.to(room.id).emit('lobbyUpdate', lobbyPayload(room)); }
 function emitOnlineCount(){ io.emit('update-online', {count:io.engine.clientsCount}); }
-function spawnPlayer(member){
-  const base = BASES[member.team];
-  /* Комната возрождения в углу карты: центр (340,340) от угла, игроки вокруг фонтана */
-  const roomU = 340 + Math.cos(((member.slot % SLOTS_PER_TEAM)/SLOTS_PER_TEAM)*Math.PI*2)*95;
-  const roomV = 340 + Math.sin(((member.slot % SLOTS_PER_TEAM)/SLOTS_PER_TEAM)*Math.PI*2)*95;
-  const spawn = member.team === 0 ? {x:roomU,y:WORLD_SIZE-roomV} : {x:WORLD_SIZE-roomV,y:roomU};
-  return {id:member.id, slot:member.slot, team:member.team, bot:member.bot, heroId:member.hero || 'shadow',
-    x:spawn.x, y:spawn.y,
-    angle:member.team === 0 ? 0 : Math.PI, hp:900, maxHp:900, gold:600, alive:true,
-    moveTarget:null, keys:Object.create(null), speed:210, cooldown:0,
-    attackTargetId:null, attackRange:210,
-    clientDriven:false,lastClientPositionAt:0,
-    respawnX:spawn.x, respawnY:spawn.y, respawnTimer:0, damageVersion:0, lastStatsSequence:0,
-    kills:0, deaths:0, assists:0, dmgLog:Object.create(null), lastAnimAt:0};
+function destroyRoom(room){
+  for(const id of Object.keys(room.players)) if(playerRoom.get(id) === room.id) playerRoom.delete(id);
+  io.in(room.id).socketsLeave(room.id);
+  delete rooms[room.id];
 }
+function removeFromLobby(room, id, reason){
+  const p = room.players[id]; if(!p) return;
+  delete room.players[id]; playerRoom.delete(id);
+  const target = p.sid && io.sockets.sockets.get(p.sid);
+  if(target){ target.leave(room.id); target.data.pid = null; if(reason) target.emit('room:left', {reason}); }
+  if(!humansOf(room).length) destroyRoom(room);
+  else { if(room.hostId === id) room.hostId = humansOf(room)[0].id; emitLobby(room); }
+}
+
+/* ===================== МАТЧ ===================== */
 function startRoom(room){
   if(!room || room.started) return false;
   const humans = humansOf(room);
   if(!humans.length || humans.some(player => player.slot < 0 || !player.hero)) return false;
-  const counts = [humans.filter(player => player.team === 0).length, humans.filter(player => player.team === 1).length];
+  const counts = [0,1].map(t => humans.filter(player => player.team === t).length);
   if(!room.settings.fillBots){
     if(humans.length < 2 || !counts[0] || !counts[1] || Math.abs(counts[0]-counts[1]) > 1) return false;
   } else {
-    for(const team of [0,1]){
-      for(const slot of freeSlotsOf(room, team)){
-        const id = 'bot:' + room.id + ':' + slot;
-        room.players[id] = {id, slot, team, bot:true, hero:pickFreeHero(room), nick:'Бот', title:'', frame:'iron'};
-        socketRooms.set(id, room.id);
-      }
+    for(const team of [0,1]) for(const slot of freeSlotsOf(room, team)){
+      const id = 'bot:' + room.id + ':' + slot;
+      room.players[id] = {id, slot, team, bot:true, hero:pickFreeHero(room), nick:'Бот', title:'', frame:'iron'};
     }
   }
-  room.started = true;
-  room.state = Object.create(null);
+  room.started = true; room.startedAt = Date.now(); room.goAt = 0; room.seed = (Math.random()*1e9) | 0;
+  const hpMul = room.settings.ruleset === 'allpick' ? 2.5 : 1;
+  const towerHp = Math.round(6000 * (room.settings.ranked ? Math.min(hpMul, RANKED_TOWER_HP) : hpMul)), raxHp = Math.round(2800 * hpMul), ancientHp = Math.round(43200 * 1.08 * hpMul);
   room.towers = Object.create(null);
-  /* All Pick и рейтинг: строения прочнее, чтобы матч шёл дольше (Турбо без изменений) */
-  const structHpMul = room.settings.ruleset === 'allpick' ? 2.5 : 1;
-  const towerHp = Math.round(6000 * (room.settings.ranked ? Math.min(structHpMul, TOWER_BAL.rankedHpMul) : structHpMul));   /* рейтинг: башни чуть слабее */
-  for(const spot of TOWER_SPOTS){
-    const towerId = makeTowerId(spot.team, spot.lane, spot.tier, false);
-    const position = mapPoint(spot.x,spot.y);
-    room.towers[towerId] = {
-      id: towerId,
-      team: spot.team,
-      x: position.x,
-      y: position.y,
-      hp: towerHp,
-      maxHp: towerHp,
-      atkRange: spot.tier === 1 ? TOWER_BAL.rangeT1 : TOWER_BAL.rangeT2,
-      dmg: TOWER_BAL.dmg,
-      atkTime: TOWER_BAL.atkTime,
-      cooldown: 0,
-      targetId: null,
-      alive: true,
-      lane: spot.lane,
-      tier: spot.tier,
-      facing: 0
-    };
+  const add = (id, team, hp, p) => { room.towers[id] = {id, team, hp, maxHp:hp, alive:true, x:p.x, y:p.y}; };
+  for(const t of MAP.towers) add(`tower:${t.team}:${t.lane}:${t.tier}`, t.team, towerHp, t);
+  for(const team of [0,1]){
+    for(const b of MAP.barracks[team]) add(`rax:${team}:${b.lane}`, team, raxHp, b);
+    add(`ancient:${team}`, team, ancientHp, BASES[team]);
   }
-  const ancientHp = Math.round(43200 * 1.08 * structHpMul);
-  room.towers[makeTowerId(0, null, null, true)] = {id:makeTowerId(0, null, null, true),team:0,x:BASES[0].x,y:BASES[0].y,hp:ancientHp,maxHp:ancientHp,atkRange:850,dmg:TOWER_BAL.ancientDmg,atkTime:0.8,cooldown:0,targetId:null,alive:true,tier:0,facing:0};
-  room.towers[makeTowerId(1, null, null, true)] = {id:makeTowerId(1, null, null, true),team:1,x:BASES[1].x,y:BASES[1].y,hp:ancientHp,maxHp:ancientHp,atkRange:850,dmg:TOWER_BAL.ancientDmg,atkTime:0.8,cooldown:0,targetId:null,alive:true,tier:0,facing:0};
-  for(const member of Object.values(room.players)) room.state[member.id] = spawnPlayer(member);
-  const roster = Object.values(room.players).map(player => ({...player, heroId:player.hero}));
-  for(const member of humansOf(room))
-    io.to(member.id).emit('match:begin', {id:member.id, roomId:room.id, hostId:room.hostId, settings:{...room.settings}, roster, state:gameState(room)});
+  room.state = Object.create(null); room.bySlot = [];
+  for(const m of Object.values(room.players)){
+    const a = ((m.slot % SLOTS_PER_TEAM)/SLOTS_PER_TEAM)*Math.PI*2, u = 340 + Math.cos(a)*95, v = 340 + Math.sin(a)*95;
+    const st = {id:m.id, slot:m.slot, team:m.team, bot:m.bot, alive:true, x:m.team === 0 ? u : WORLD_SIZE-v, y:m.team === 0 ? WORLD_SIZE-v : u,
+      gold:600, k:0, d:0, a:0, dmgLog:Object.create(null), row:null, snap:null, dirty:false};
+    room.state[m.id] = st; room.bySlot[m.slot] = st; m.ready = false;
+  }
+  room.hostId = pickHost(room); room.hostSeen = Date.now();
+  for(const m of humans) sendBegin(room, m);
   return true;
 }
-function gameState(room){
-  return {
-    tick:room.tick || 0,
-    players:Object.values(room.state || {}).map(player => ({
-      id:player.id, slot:player.slot, team:player.team, bot:player.bot, heroId:player.heroId,
-      x:player.x, y:player.y, angle:player.angle, hp:player.hp, maxHp:player.maxHp,
-      gold:player.gold, alive:player.alive, respawnTimer:player.respawnTimer,
-      kills:player.kills||0, deaths:player.deaths||0, assists:player.assists||0,
-      damageVersion:player.damageVersion
-    })),
-    towers:Object.values(room.towers || {}).map(tower => ({
-      id:tower.id,
-      team:tower.team,
-      x:tower.x,
-      y:tower.y,
-      lane:tower.lane,
-      tier:tower.tier,
-      hp:tower.hp,
-      maxHp:tower.maxHp,
-      alive:tower.alive
-    })),
-    bullets:room.bullets.map(bullet => ({id:bullet.id,x:bullet.x,y:bullet.y,team:bullet.team,angle:bullet.angle}))
-  };
+function sendBegin(room, m, resume){
+  toPlayer(m.id, 'match:begin', {id:m.id, roomId:room.id, hostId:room.hostId, seed:room.seed, settings:{...room.settings}, resume:!!resume,
+    roster:Object.values(room.players).map(publicPlayer), state:fullState(room), snap:resume ? room.state[m.id].snap : null});
 }
-function emitTowerState(room, tower){
-  if(!room || !tower) return;
-  io.to(room.id).emit('tower:update', {
-    id:tower.id,
-    x:tower.x,
-    y:tower.y,
-    lane:tower.lane,
-    tier:tower.tier,
-    hp:tower.hp,
-    maxHp:tower.maxHp,
-    alive:tower.alive,
-    team:tower.team
-  });
+const elapsed = room => room.goAt ? Math.max(0, Date.now() - room.goAt) : 0;
+function fullState(room){
+  return {m:elapsed(room), over:room.over ? room.winner : null,
+    players:Object.values(room.state).map(p => ({id:p.id, slot:p.slot, x:Math.round(p.x), y:Math.round(p.y), alive:p.alive, gold:p.gold, k:p.k, d:p.d, a:p.a, row:p.row, snap:p.snap})),
+    towers:Object.values(room.towers).map(t => [t.id, t.hp, t.maxHp, t.alive ? 1 : 0])};
 }
-function applyTowerDamage(room, tower, amount){
-  if(!room || !tower || !tower.alive || !Number.isFinite(amount) || amount <= 0) return;
-  tower.hp = Math.max(0, tower.hp - clamp(amount,0,5000));
-  if(tower.hp <= 0){
-    tower.hp = 0;
-    tower.alive = false;
-  }
-  emitTowerState(room, tower);
-  if(tower.id && tower.id.startsWith('ancient:') && !tower.alive){
-    const winningTeam = tower.team === 0 ? 1 : 0;
-    io.to(room.id).emit('game_over', {winner:winningTeam});
+const online = p => !p.bot && !!p.sid && !p.left;
+/* Хост мира: видимая вкладка важнее скрытой, текущий хост — при равенстве остаётся */
+function pickHost(room, skip){
+  const list = humansOf(room).filter(p => online(p) && p.id !== skip);
+  if(!list.length) return room.hostId;
+  list.sort((a,b) => (a.hidden?1:0)-(b.hidden?1:0) || (b.id===room.hostId?1:0)-(a.id===room.hostId?1:0) || (a.rtt||99)-(b.rtt||99));
+  return list[0].id;
+}
+function setHost(room, id){
+  if(!id || id === room.hostId) return;
+  room.hostId = id; room.hostSeen = Date.now();
+  sendRoster(room);
+}
+function sendRoster(room){ io.to(room.id).emit('roster', {hostId:room.hostId, roster:Object.values(room.players).map(publicPlayer)}); }
+const controls = (room, pid, slot) => {        /* может ли игрок pid говорить за героя в этом слоте */
+  const st = room.bySlot[slot]; if(!st) return null;
+  if(st.id === pid) return st;
+  const m = room.players[st.id];
+  return room.hostId === pid && (m.bot || m.away) ? st : null;
+};
+const ownerOf = (room, st) => { const m = room.players[st.id]; return m.bot || m.away ? room.hostId : st.id; };
+function endMatch(room, winner){
+  if(room.over) return;
+  room.over = true; room.winner = winner; room.overAt = Date.now();
+  io.to(room.id).emit('over', {winner});
+}
+function hurtTower(room, id, amount, bySlot){
+  const t = room.towers[id];
+  if(!t || !t.alive || room.over || !(amount > 0)) return;
+  const by = room.bySlot[bySlot]; if(by && by.team === t.team) return;
+  t.hp = Math.max(0, t.hp - Math.min(amount, 6000)); t.dirty = true;
+  if(t.hp <= 0){
+    t.alive = false; t.dirty = false;
+    io.to(room.id).emit('tw', [[t.id, 0, t.maxHp, 0, by ? by.slot : -1]]);
+    if(id.startsWith('ancient:')) endMatch(room, 1 - t.team);
   }
 }
-function handleInput(socket, input){
-  const room = roomOf(socket); const player = room?.state?.[socket.id];
-  if(!room || !player || !input) return;
-  if(Number.isFinite(input.angle)) player.angle = input.angle;
-  if(Number.isFinite(input.speed)) player.speed = clamp(input.speed,80,900);
-  if(Number.isFinite(input.attackRange)) player.attackRange = clamp(input.attackRange,40,1400);
-  if(input.type === 'position' && Number.isFinite(input.x) && Number.isFinite(input.y) && player.alive){
-    const now=Date.now();
-    const elapsed=player.lastClientPositionAt ? Math.min(1,(now-player.lastClientPositionAt)/1000) : 1;
-    const maxStep=player.speed*elapsed*2.5+80;
-    const targetX=clamp(input.x,40,WORLD_SIZE-40);
-    const targetY=clamp(input.y,40,WORLD_SIZE-40);
-    const dist=Math.hypot(targetX-player.x,targetY-player.y);
-    if(!player.clientDriven || dist<=maxStep){
-      player.x=targetX;
-      player.y=targetY;
-    } else {
-      // Move as far as allowed instead of silently dropping the update, so the
-      // server position always keeps catching up and can never get permanently
-      // stuck (which used to cause other players to see it freeze then
-      // suddenly 'teleport').
-      const ratio=maxStep/dist;
-      player.x=clamp(player.x+(targetX-player.x)*ratio,40,WORLD_SIZE-40);
-      player.y=clamp(player.y+(targetY-player.y)*ratio,40,WORLD_SIZE-40);
-    }
-    player.clientDriven=true;
-    player.lastClientPositionAt=now;
-    if(Number.isFinite(input.angle)) player.angle=input.angle;
-  }
-  if(input.type === 'key' && typeof input.key === 'string' && /^(?:[wasd]|arrow(?:up|down|left|right))$/.test(input.key)){
-    player.keys[input.key] = !!input.down;
-    if(input.down){ player.attackTargetId=null; player.attackTargetPoint=null; }
-  }
-  if(input.type === 'attackTarget'){
-    const target=room.state[input.targetId];
-    player.attackTargetId=target && target.alive && target.team!==player.team ? target.id : null;
-    player.attackTargetPoint=!player.attackTargetId&&Number.isFinite(input.targetX)&&Number.isFinite(input.targetY)
-      ? {x:clamp(input.targetX,40,WORLD_SIZE-40),y:clamp(input.targetY,40,WORLD_SIZE-40)} : null;
-    player.moveTarget=null;
-  }
-  if(input.type === 'clearTarget'){
-    player.attackTargetId=null;
-    player.attackTargetPoint=null;
-    player.moveTarget=null;
-  }
-  if(input.type === 'move' && input.moveTarget){
-    player.attackTargetId=null;
-    player.attackTargetPoint=null;
-    player.moveTarget = {
-      x:clamp(Number(input.moveTarget.x) || player.x, 40, WORLD_SIZE-40),
-      y:clamp(Number(input.moveTarget.y) || player.y, 40, WORLD_SIZE-40)
-    };
-  }
-  if(input.type === 'aim') player.moveTarget = player.moveTarget;
-  if(input.type === 'shoot' && player.cooldown <= 0 && player.alive){
-    player.cooldown = 0.28;
-    room.bullets.push({id:nextBulletId++,x:player.x,y:player.y,team:player.team,angle:player.angle,life:1.4,owner:player.id});
-  }
-}
-/* Единственное место, где игрок «умирает»: тут считаются смерти, убийства и помощь.
-   Раньше смерти считали и клиент, и сервер сразу в нескольких местах — отсюда лишние смерти и пропавшие киллы. */
-function killPlayer(room, victim, opts={}){
-  if(!room || !victim || !victim.alive) return false;
-  victim.alive = false;
-  victim.hp = 0;
-  victim.respawnTimer = opts.respawn || 8;
-  victim.deaths = (victim.deaths || 0) + 1;
+/* «Смерть» сообщает только хозяин героя; сервер один раз считает убийство, смерть и помощь */
+function heroDied(room, victim, bySlot, respawn){
+  if(!victim.alive || room.over) return;
   const now = Date.now();
-  let killer = opts.killerId ? room.state[opts.killerId] : null;
-  if(killer && (killer.id === victim.id || killer.team === victim.team)) killer = null;
-  if(killer) killer.kills = (killer.kills || 0) + 1;
-  const assistIds = [];
-  for(const [attackerId, entry] of Object.entries(victim.dmgLog || {})){
-    const helper = room.state[attackerId];
-    if(!helper || helper.team === victim.team || (killer && helper.id === killer.id)) continue;
-    if(now - entry.t > 10000 || entry.amount < victim.maxHp * 0.2) continue;
-    helper.assists = (helper.assists || 0) + 1;
-    assistIds.push(helper.id);
+  victim.alive = false; victim.d++;
+  let killer = room.bySlot[bySlot]; if(killer && killer.team === victim.team) killer = null;
+  if(killer) killer.k++;
+  const maxHp = victim.row ? victim.row[5] : 900, as = [];
+  for(const [slot, e] of Object.entries(victim.dmgLog)){
+    const h = room.bySlot[slot];
+    if(!h || h === killer || h.team === victim.team || now - e.t > 10000 || e.n < maxHp*.2) continue;
+    h.a++; as.push(h.slot);
   }
   victim.dmgLog = Object.create(null);
-  io.to(room.id).emit('heroKill', {victimId:victim.id, killerId:killer ? killer.id : null, assistIds});
-  return true;
+  io.to(room.id).emit('kill', {v:victim.slot, by:killer ? killer.slot : -1, as, r:num(respawn, 0, 120, 8), sc:Object.values(room.state).map(p => [p.slot, p.k, p.d, p.a])});
 }
-function handlePlayerStats(socket, stats){
-  const room = roomOf(socket); const player = room?.state?.[socket.id];
-  if(!room || !player || !stats) return;
-  if(Number.isFinite(stats.maxHp)) player.maxHp = clamp(stats.maxHp,1,1000000);
-  if(Number.isFinite(stats.gold)){
-    const reportedGold = clamp(stats.gold,0,100000000);
-    /* 0.9.6: после покупки варда устаревший отчёт клиента не должен «вернуть» золото */
-    if(!(Date.now() < (player.goldHoldUntil || 0) && reportedGold > player.gold)) player.gold = reportedGold;
-  }
-  if(!Number.isInteger(stats.sequence) || stats.sequence <= player.lastStatsSequence ||
-     stats.damageVersion !== player.damageVersion) return;
-  player.lastStatsSequence = stats.sequence;
-  if(Number.isFinite(stats.hp)) player.hp = clamp(stats.hp,0,player.maxHp);
-  if(stats.alive === false || player.hp <= 0){
-    if(player.alive){
-      const reported = Number(stats.respawnTimer);
-      killPlayer(room, player, {respawn: reported >= 3 ? Math.min(reported,60) : 8});
-      player.damageVersion++;
-      emitPlayerVitals(room,player);
-    }
-  }
-}
-function emitPlayerVitals(room,player){
-  io.to(player.bot ? room.hostId : player.id).emit('playerVitals',{
-    id:player.id,hp:player.hp,maxHp:player.maxHp,alive:player.alive,
-    respawnTimer:player.respawnTimer,damageVersion:player.damageVersion
-  });
-}
-function handlePlayerDamage(socket, data){
-  const room = roomOf(socket);
-  const attacker = room?.state?.[socket.id];
-  if(!room || !attacker || !attacker.alive || !data || !Number.isFinite(data.amount) || data.amount <= 0) return;
-  if(typeof data.towerId === 'string'){
-    const tower = room.towers?.[data.towerId];
-    if(!tower || !tower.alive || attacker.team === tower.team) return;
-    applyTowerDamage(room, tower, data.amount);
-    return;
-  }
-  const target = room?.state?.[data?.targetId];
-  if(!attacker || !target || !attacker.alive || !target.alive || attacker.team === target.team || !Number.isFinite(data.amount)) return;
-  const dealt = clamp(data.amount,0,5000);
-  target.hp = Math.max(0,target.hp-dealt);
-  target.damageVersion++;
-  const logEntry = target.dmgLog[attacker.id] || (target.dmgLog[attacker.id] = {t:0, amount:0});
-  if(Date.now() - logEntry.t > 10000) logEntry.amount = 0;
-  logEntry.t = Date.now(); logEntry.amount += dealt;
-  if(target.hp === 0) killPlayer(room, target, {killerId:attacker.id, respawn:8});
-  emitPlayerVitals(room,target);
-}
-/* Анимации (атака) других игроков: клиент хозяина героя шлёт событие, сервер раздаёт остальным. */
-function handlePlayerAnim(src, data){
-  const room = roomOf(src);
-  const player = room?.state?.[src.id];
-  if(!room || !player || !player.alive || !data || data.kind !== 'attack' || !Number.isFinite(data.angle)) return;
-  const now = Date.now();
-  if(now - (player.lastAnimAt || 0) < 80) return;
-  player.lastAnimAt = now;
-  src.to(room.id).emit('playerAnim', {id:player.id, kind:'attack', angle:data.angle});
-}
-function handlePlayerSkill(socket,data){
-  const room=roomOf(socket);
-  const caster=room?.state?.[socket.id];
-  if(!room||!caster||!caster.alive||!data||typeof data.skillId!=='string'||data.skillId.length>80) return;
-  if(Number.isFinite(data.x)) caster.x=clamp(data.x,40,WORLD_SIZE-40);
-  if(Number.isFinite(data.y)) caster.y=clamp(data.y,40,WORLD_SIZE-40);
-  if(Number.isFinite(data.angle)) caster.angle=data.angle;
-  caster.clientDriven=true;
-  caster.lastClientPositionAt=Date.now();
-  const effects=[];
-  for(const effect of Array.isArray(data.effects)?data.effects:[]){
-    const target=room.state[effect?.targetId];
-    if(!target||target.team===caster.team||!effect.state) continue;
-    const state=effect.state;
-    // x/y and mp/maxMp are intentionally never taken from this side-channel: they
-    // used to be copied straight from whatever the CASTER's browser believed
-    // about this target (only an approximate, laggy replica), and re-broadcasting
-    // that as fact caused constant teleporting/rubber-banding and mana that kept
-    // rewinding/refilling itself. Only real CC/buff state travels this way -
-    // position and mana always come from the target's own client.
-    for(const key of ['stunTimer','silenceTimer','slow','slowT','attackSlow','attackSlowT','liftTimer','knockbackX','knockbackY','knockbackTimer']){
-      if(Number.isFinite(state[key])) target[key]=clamp(state[key],-10000,10000);
-    }
-    if(Array.isArray(state.buffs)){
-      target.skillBuffs=state.buffs.slice(0,24).map(buff=>({
-        type:String(buff.type||'').slice(0,40),val:Number.isFinite(buff.val)?clamp(buff.val,-10000,10000):undefined,
-        t:Number.isFinite(buff.t)?clamp(buff.t,0,120):undefined,multiplier:Number.isFinite(buff.multiplier)?clamp(buff.multiplier,0,20):undefined,
-        damage:Number.isFinite(buff.damage)?clamp(buff.damage,0,10000):undefined,
-        x:Number.isFinite(buff.x)?clamp(buff.x,0,WORLD_SIZE):undefined,
-        y:Number.isFinite(buff.y)?clamp(buff.y,0,WORLD_SIZE):undefined,
-        radius:Number.isFinite(buff.radius)?clamp(buff.radius,0,2000):undefined
-      }));
-    }
-    effects.push({targetId:target.id,state:{
-      stunTimer:target.stunTimer,silenceTimer:target.silenceTimer,slow:target.slow,slowT:target.slowT,
-      attackSlow:target.attackSlow,attackSlowT:target.attackSlowT,liftTimer:target.liftTimer,
-      knockbackX:target.knockbackX,knockbackY:target.knockbackY,knockbackTimer:target.knockbackTimer,
-      buffs:target.skillBuffs||[]
-    }});
-  }
-  io.to(room.id).emit('playerSkill',{
-    id:socket.id,heroId:caster.heroId,skillId:data.skillId,slot:data.slot,level:clamp(Number(data.level)||1,1,10),
-    x:caster.x,y:caster.y,angle:caster.angle,tx:Number.isFinite(data.tx)?clamp(data.tx,0,WORLD_SIZE):null,
-    ty:Number.isFinite(data.ty)?clamp(data.ty,0,WORLD_SIZE):null,effects
-  });
-}
-function handlePlayerSnapshot(socket,data){
-  const room=roomOf(socket);
-  const player=room?.state?.[socket.id];
-  if(!room||!player||!data||data.heroId!==player.heroId) return;
-  if(data.teleport===true && Number.isFinite(data.x) && Number.isFinite(data.y)){
-    player.x=clamp(data.x,40,WORLD_SIZE-40);
-    player.y=clamp(data.y,40,WORLD_SIZE-40);
-    player.moveTarget=null;
-    player.clientDriven=true;
-    player.lastClientPositionAt=Date.now();
-  }
-  const effects=[];
-  for(const effect of Array.isArray(data.effects)?data.effects:[]){
-    const target=room.state[effect?.targetId];
-    if(!target||target.team===player.team||!effect.state) continue;
-    const state=effect.state;
-    // No x/y or mp/maxMp from this side-channel either - see handlePlayerSkill.
-    for(const key of ['stunTimer','silenceTimer','slow','slowT','attackSlow','attackSlowT','liftTimer','knockbackX','knockbackY','knockbackTimer']){
-      if(Number.isFinite(state[key])) target[key]=clamp(state[key],-10000,10000);
-    }
-    if(Array.isArray(state.buffs)) target.skillBuffs=state.buffs.slice(0,24);
-    effects.push({targetId:target.id,state:{
-      stunTimer:target.stunTimer,silenceTimer:target.silenceTimer,slow:target.slow,slowT:target.slowT,
-      attackSlow:target.attackSlow,attackSlowT:target.attackSlowT,liftTimer:target.liftTimer,
-      knockbackX:target.knockbackX,knockbackY:target.knockbackY,knockbackTimer:target.knockbackTimer,
-      buffs:target.skillBuffs||[]
-    }});
-  }
-  const snapshot={
-    id:socket.id,heroId:player.heroId,
-    level:clamp(Number(data.level)||1,1,30),xp:clamp(Number(data.xp)||0,0,100000000),
-    mp:clamp(Number(data.mp)||0,0,1000000),maxMp:clamp(Number(data.maxMp)||0,0,1000000),
-    inventory:Array.isArray(data.inventory)?data.inventory.slice(0,6).map(item=>item&&({
-      id:String(item.id||'').slice(0,48),cooldown:clamp(Number(item.cooldown)||0,0,3600),activeTimer:clamp(Number(item.activeTimer)||0,0,3600)
-    })):[],
-    skills:Array.isArray(data.skills)?data.skills.slice(0,8).map(skill=>({
-      id:String(skill.id||'').slice(0,48),level:clamp(Number(skill.level)||0,0,10),cd:clamp(Number(skill.cd)||0,0,3600)
-    })):[],
-    buffs:Array.isArray(data.buffs)?data.buffs.slice(0,24).map(buff=>({
-      type:String(buff.type||'').slice(0,40),val:Number.isFinite(buff.val)?clamp(buff.val,-10000,10000):undefined,
-      t:Number.isFinite(buff.t)?clamp(buff.t,0,120):undefined,multiplier:Number.isFinite(buff.multiplier)?clamp(buff.multiplier,0,20):undefined,
-      damage:Number.isFinite(buff.damage)?clamp(buff.damage,0,10000):undefined
-    })):[],
-    bkbActive:clamp(Number(data.bkbActive)||0,0,120),timurPillow:clamp(Number(data.timurPillow)||0,0,120),effects
-  };
-  socket.to(room.id).emit('playerSnapshot',snapshot);
-}
-function tickTowerCombat(room, dt){
-  if(!room || !room.state || !room.towers) return;
-
-  for(const tower of Object.values(room.towers)){
-    if(!tower || !tower.alive) continue;
-    tower.cooldown = Math.max(0, (tower.cooldown || 0) - dt);
-
-    let target = null;
-    if(tower.targetId){
-      const candidate = room.state[tower.targetId];
-      if(candidate && candidate.alive && candidate.team !== tower.team &&
-         Math.hypot(candidate.x - tower.x, candidate.y - tower.y) <= tower.atkRange + 32){
-        target = candidate;
-      }
-    }
-    if(!target){
-      let bestD = Infinity;
-      for(const player of Object.values(room.state)){
-        if(!player.alive || player.team === tower.team) continue;
-        const d = Math.hypot(player.x - tower.x, player.y - tower.y);
-        if(d <= tower.atkRange + 32 && d < bestD){ bestD = d; target = player; }
-      }
-    }
-    tower.targetId = target ? target.id : null;
-    if(!target || tower.cooldown > 0) continue;
-
-    tower.cooldown = tower.atkTime;
-    tower.facing = Math.atan2(target.y - tower.y, target.x - tower.x);
-    io.to(room.id).emit('tower:shot', {
-      id: tower.id,
-      x: tower.x,
-      y: tower.y,
-      targetId: target.id,
-      angle: tower.facing,
-      team: tower.team,
-      dmg: tower.dmg
-    });
-
-    const towerDmg = MELEE_HEROES.has(target.heroId) ? tower.dmg * MELEE_TOWER_MUL : tower.dmg;
-    target.hp = Math.max(0, target.hp - towerDmg);
-    target.damageVersion = (target.damageVersion || 0) + 1;
-    if(target.hp <= 0) killPlayer(room, target, {respawn:8});
-    emitPlayerVitals(room, target);
-
-    if(tower.id && tower.id.startsWith('ancient:') && !tower.alive){
-      const winningTeam = tower.team === 0 ? 1 : 0;
-      io.to(room.id).emit('game_over', {winner:winningTeam});
-    }
-  }
-}
-
-function revivePlayer(room, player){
-  player.alive = true;
-  player.respawnTimer = 0;
-  player.dmgLog = Object.create(null);
-  player.hp = player.maxHp;
-  player.x = player.respawnX;
-  player.y = player.respawnY;
-  player.clientDriven = false;
-  player.damageVersion++;
-  player.moveTarget = null;
-  player.keys = Object.create(null);
-  player.cooldown = 0;
-  player.lastClientPositionAt=Date.now();
-  emitPlayerVitals(room,player);
-}
-/* ===== 0.9.4.9: Buyback — выкуп возрождения. Стоимость и перезарядка считаются на сервере. ===== */
-const BUYBACK_CFG = {base:150, perLevel:75, cooldown:120};
-function handleBuyback(socket, data){
-  const room = roomOf(socket); const player = room?.state?.[socket.id];
-  if(!room || !room.started || !player || player.bot) return;
-  const reply = o => socket.emit('buybackResult', o);
-  const now = Date.now();
-  if(player.alive) return reply({ok:false, reason:'alive'});
-  if(now < (player.buybackReadyAt || 0)) return reply({ok:false, reason:'cd', cd:Math.ceil((player.buybackReadyAt - now)/1000)});
-  const level = clamp(Math.round(Number(data && data.level) || 1), 1, 30);
-  const cost = BUYBACK_CFG.base + level * BUYBACK_CFG.perLevel;
-  /* золото в этой архитектуре ведёт клиент (playerStats), поэтому берём последнее сообщённое значение */
-  if(data && Number.isFinite(data.gold)) player.gold = clamp(data.gold, 0, 100000000);
-  if(player.gold < cost) return reply({ok:false, reason:'gold', cost});
-  player.gold -= cost;
-  player.buybackReadyAt = now + BUYBACK_CFG.cooldown * 1000;
-  player.buybackSeq = (player.buybackSeq || 0) + 1;
-  revivePlayer(room, player);
-  reply({ok:true, cost, id:player.buybackSeq, cd:BUYBACK_CFG.cooldown});
-}
-/* ===== 0.9.6: Observer Ward — сервер владеет покупкой, запасом, установкой и сроком действия =====
-   Варды видны только своей команде: событие ward:placed уходит игрокам команды-владельца, враг о варде не узнаёт. */
 const WARD_CFG = {cost:50, duration:150, radius:900, castRange:900, maxStack:4, maxPerTeam:6, minGap:160, baseBan:520, edge:80};
 function handleWardBuy(socket, data, ack){
   const reply = typeof ack === 'function' ? ack : () => {};
-  const room = roomOf(socket); const player = room?.state?.[socket.id];
+  const room = roomOf(socket); const player = room?.state?.[pidOf(socket)];
   if(!room || !room.started || !player || player.bot) return reply({ok:false, reason:'state'});
   if(!player.alive) return reply({ok:false, reason:'dead'});
   const now = Date.now();
@@ -573,13 +293,13 @@ function handleWardBuy(socket, data, ack){
   if(player.wardStock >= WARD_CFG.maxStack) return reply({ok:false, reason:'full'});
   if((Number(player.gold) || 0) < WARD_CFG.cost) return reply({ok:false, reason:'gold', cost:WARD_CFG.cost});
   player.gold -= WARD_CFG.cost;
-  player.goldHoldUntil = now + 1500;
+  player.goldHoldUntil = now + 1500; player.gold0 = player.gold;
   player.wardStock++;
   player.wardRefundable = true;
   reply({ok:true, cost:WARD_CFG.cost, stock:player.wardStock});
 }
 function handleWardDiscard(socket){   /* клиент не смог выдать предмет (слот занят) — возврат */
-  const room = roomOf(socket); const player = room?.state?.[socket.id];
+  const room = roomOf(socket); const player = room?.state?.[pidOf(socket)];
   if(!room || !player || !player.wardRefundable || !(player.wardStock > 0)) return;
   if(Date.now() - (player.wardBuyAt || 0) > 5000) return;
   player.wardRefundable = false;
@@ -587,7 +307,7 @@ function handleWardDiscard(socket){   /* клиент не смог выдать
 }
 function handleWardPlace(socket, data, ack){
   const reply = typeof ack === 'function' ? ack : () => {};
-  const room = roomOf(socket); const player = room?.state?.[socket.id];
+  const room = roomOf(socket); const player = room?.state?.[pidOf(socket)];
   if(!room || !room.started || !player || player.bot) return reply({ok:false, reason:'state'});
   const rid = String(data && data.rid || '').slice(0,24);
   if(rid && player.wardLastRid === rid) return reply(player.wardLastRes || {ok:false, reason:'dup'});   /* повтор/двойной клик */
@@ -612,7 +332,7 @@ function handleWardPlace(socket, data, ack){
   player.wardRefundable = false;
   const payload = {id:ward.id, x:ward.x, y:ward.y, life:WARD_CFG.duration};
   for(const member of humansOf(room))
-    if(member.team === player.team && member.id !== player.id) io.to(member.id).emit('ward:placed', payload);
+    if(member.team === player.team && member.id !== player.id) toPlayer(member.id, 'ward:placed', payload);
   done({ok:true, ward:payload});
 }
 function tickWards(room){
@@ -621,111 +341,119 @@ function tickWards(room){
   const expired = room.wards.filter(w => w.expiresAt <= now);
   if(!expired.length) return;
   room.wards = room.wards.filter(w => w.expiresAt > now);
-  for(const ward of expired)
-    for(const member of humansOf(room))
-      if(member.team === ward.team) io.to(member.id).emit('ward:expired', {id:ward.id});
+  for(const ward of expired) for(const member of humansOf(room)) if(member.team === ward.team) toPlayer(member.id, 'ward:expired', {id:ward.id});
 }
-function tickRoom(room, dt){
-  if(!room.started || !room.state) return;
+function tickRoom(room, now){
+  const people = humansOf(room);
+  for(const p of people) if(!room.started && !p.sid && now - p.offAt > LOBBY_GRACE){ removeFromLobby(room, p.id); if(!rooms[room.id]) return; }
+  if(!room.started) return;
+  const live = people.filter(online);
+  if(!live.length){ if(!room.emptyAt) room.emptyAt = now; if(now - room.emptyAt > (people.some(p => !p.left) && !room.over ? EMPTY_ROOM_TTL : 0)) destroyRoom(room); return; }
+  room.emptyAt = 0;
+  if(room.over){ if(now - room.overAt > 120000) destroyRoom(room); return; }
+  if(!room.goAt && (live.every(p => p.ready) || now - room.startedAt > 15000)){ room.goAt = now; io.to(room.id).emit('go', {m:0}); }
+  let changed = false;
+  for(const p of people){
+    const away = p.left || (!p.sid && now - p.offAt > AWAY_AFTER);
+    if(away !== p.away){ p.away = away; changed = true; }
+  }
+  const host = room.players[room.hostId];
+  if(!host || !online(host) || (live.length > 1 && now - room.hostSeen > HOST_STALL)){
+    const next = pickHost(room, live.length > 1 ? room.hostId : null);
+    if(next !== room.hostId){ room.hostId = next; changed = true; }
+    room.hostSeen = now;
+  }
+  if(changed) sendRoster(room);
   tickWards(room);
-  room.tick = (room.tick || 0) + 1;
-  for(const player of Object.values(room.state)){
-    player.cooldown = Math.max(0, player.cooldown - dt);
-    if(!player.alive){
-      player.respawnTimer = Math.max(0, (player.respawnTimer || 0) - dt);
-      if(player.respawnTimer > 0) continue;
-      revivePlayer(room, player);
-      continue;
-    }
-    if(player.clientDriven) continue;
-    const attackTarget=player.attackTargetId && room.state[player.attackTargetId];
-    if(attackTarget && attackTarget.alive && attackTarget.team!==player.team){
-      const dx=player.x-attackTarget.x,dy=player.y-attackTarget.y;
-      const distance=Math.hypot(dx,dy)||1;
-      const desired=Math.max(24,player.attackRange+24);
-      if(distance>desired){
-        player.moveTarget={x:attackTarget.x+dx/distance*desired,y:attackTarget.y+dy/distance*desired};
-      }else player.moveTarget=null;
-    }else if(player.attackTargetPoint){
-      const dx=player.x-player.attackTargetPoint.x,dy=player.y-player.attackTargetPoint.y;
-      const distance=Math.hypot(dx,dy)||1;
-      const desired=Math.max(24,player.attackRange+28);
-      if(distance>desired){
-        player.moveTarget={x:player.attackTargetPoint.x+dx/distance*desired,y:player.attackTargetPoint.y+dy/distance*desired};
-      }else player.moveTarget=null;
-    }else if(player.attackTargetId){
-      player.attackTargetId=null;
-    }
-    const keys = player.keys || {};
-    const keyX = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0);
-    const keyY = (keys.s || keys.arrowdown ? 1 : 0) - (keys.w || keys.arrowup ? 1 : 0);
-    let dx = keyX, dy = keyY;
-    if(!dx && !dy && player.moveTarget){ dx = player.moveTarget.x-player.x; dy = player.moveTarget.y-player.y; if(Math.hypot(dx,dy) < 8) player.moveTarget = null; }
-    const length = Math.hypot(dx,dy) || 1;
-    if(dx || dy){ player.x = clamp(player.x + dx/length*player.speed*dt, 40, WORLD_SIZE-40); player.y = clamp(player.y + dy/length*player.speed*dt, 40, WORLD_SIZE-40); }
-  }
-  tickTowerCombat(room, dt);
-  for(let i=room.bullets.length-1;i>=0;i--){
-    const bullet = room.bullets[i];
-    bullet.x += Math.cos(bullet.angle)*900*dt; bullet.y += Math.sin(bullet.angle)*900*dt; bullet.life -= dt;
-    const hit = Object.values(room.state).find(player => player.alive && player.team !== bullet.team && Math.hypot(player.x-bullet.x,player.y-bullet.y) < 28);
-    if(hit){
-      hit.hp = Math.max(0, hit.hp-80);
-      if(hit.hp === 0) killPlayer(room, hit, {respawn:5});
-      hit.damageVersion++;
-      emitPlayerVitals(room,hit);
-      room.bullets.splice(i,1);
-      continue;
-    }
-    if(bullet.life <= 0 || bullet.x < 0 || bullet.x > WORLD_SIZE || bullet.y < 0 || bullet.y > WORLD_SIZE) room.bullets.splice(i,1);
-  }
+  const rows = [];
+  for(const st of Object.values(room.state)) if(st.dirty){ st.dirty = false; rows.push(st.row); }
+  stream(room, 'st', {m:elapsed(room), h:rows});
+  const tw = []; for(const t of Object.values(room.towers)) if(t.dirty){ t.dirty = false; tw.push([t.id, Math.round(t.hp), t.maxHp, 1, -1]); }
+  if(tw.length) io.to(room.id).emit('tw', tw);
 }
 
+/* ===================== СОКЕТЫ ===================== */
+function attach(socket, room, p){
+  const old = p.sid && p.sid !== socket.id && io.sockets.sockets.get(p.sid);
+  if(old){ old.data.pid = null; old.leave(room.id); old.emit('room:left', {reason:'Игра открыта в другой вкладке.'}); }
+  p.sid = socket.id; p.offAt = 0; p.hidden = false; socket.data.pid = p.id;
+  socket.join(room.id); playerRoom.set(p.id, room.id);
+  socket.emit('session', {id:p.id, key:p.key});
+}
+let guestSeq = 1000 + Math.floor(Math.random()*8000);
 io.on('connection', socket => {
   emitOnlineCount();
-  socket.on('match:join', async data => {
-    if(roomOf(socket)) return emitLobby(roomOf(socket));
-    if(socket.data.matchJoinPending) return;
-    socket.data.matchJoinPending=true;
-    let profile;
-    try {
-      profile=await accounts.profileForToken(data && data.accountToken);
-    } catch(err) {
-      socket.data.matchJoinPending=false;
-      console.error('accounts: multiplayer authentication failed', err && err.name ? err.name : 'Error');
-      return socket.emit('room:error',{code:'ACCOUNT_CHECK_FAILED',message:'Не удалось проверить аккаунт. Попробуйте ещё раз.'});
-    }
-    socket.data.matchJoinPending=false;
-    if(!profile) return socket.emit('room:error',{code:'ACCOUNT_REQUIRED',message:'Для игры в мультиплеер войдите в аккаунт.'});
-    const room = (!(data && data.create) && findOpenRoom()) || createRoom(socket.id, profile.nick);
-    const slot = nextOpenSlot(room);
-    if(!Number.isInteger(slot)) return socket.emit('room:error',{message:'Комната заполнена.'});
-    const lobbyPlayer = createLobbyPlayer(socket.id, slot, profile);
-    lobbyPlayer.hero = pickFreeHero(room);
-    room.players[socket.id] = lobbyPlayer;
-    if(!room.hostId || !room.players[room.hostId]) room.hostId = socket.id;
-    socketRooms.set(socket.id, room.id); socket.join(room.id); emitLobby(room);
+  /* Любая ошибка в одном сообщении не должна ронять сервер */
+  const on = (ev, fn) => socket.on(ev, (...args) => { try { const r = fn(...args); if(r && r.catch) r.catch(err => console.error('socket', ev, err)); } catch(err) { console.error('socket', ev, err); } });
+  on('ping:t', cb => { if(typeof cb === 'function') cb(); });
+  on('rtt', ms => { const p = roomOf(socket)?.players[pidOf(socket)]; if(p) p.rtt = num(ms, 0, 5000, 99); });
+  on('resume', (data, ack) => {
+    const done = typeof ack === 'function' ? ack : () => {};
+    const id = data && String(data.id || ''), room = rooms[playerRoom.get(id)], p = room && room.players[id];
+    if(!p || p.bot || p.left || p.key !== data.key || room.over) return done({ok:false});
+    const wasAway = p.away;
+    attach(socket, room, p);
+    if(!room.started){ emitLobby(room); return done({ok:true}); }
+    p.away = false; p.ready = true;
+    if(!data.live) sendBegin(room, p, true);
+    sendRoster(room);
+    done({ok:true, started:true, away:wasAway, state:fullState(room)});
   });
-  socket.on('room:select', data => {
-    const room = roomOf(socket); const player = room?.players?.[socket.id];
-    if(!room || room.started || !player || !data) return;
-    if(Number.isInteger(data.slot) && data.slot >= 0 && data.slot < MAX_SLOTS && (data.slot % SLOTS_PER_TEAM) < teamSize(room) &&
-       !Object.values(room.players).some(other => other.id !== socket.id && other.slot === data.slot)){
-      player.slot = data.slot; player.team = slotTeam(data.slot);
+  on('match:join', async data => {
+    data = data || {};
+    const cur = roomOf(socket);
+    if(cur){
+      if(!cur.started) return emitLobby(cur);
+      leaveMatch(cur, pidOf(socket), socket);
     }
-    if(typeof data.heroId === 'string' && HERO_IDS.includes(data.heroId) &&
-       Object.values(room.players).filter(other => other.id !== socket.id && other.hero === data.heroId).length < (room.settings.ranked ? 1 : 2)) player.hero = data.heroId;
+    if(socket.data.joining) return;
+    socket.data.joining = true;
+    let profile = null, failed = false;
+    try { if(data.accountToken) profile = await accounts.profileForToken(data.accountToken); }
+    catch(err) { failed = true; console.error('accounts: multiplayer authentication failed', err && err.name ? err.name : 'Error'); }
+    finally { socket.data.joining = false; }
+    if(!socket.connected) return;
+    if(!profile){
+      if(!ALLOW_GUESTS) return socket.emit('room:error', failed ? {code:'ACCOUNT_CHECK_FAILED', message:'Не удалось проверить аккаунт. Попробуйте ещё раз.'} : {code:'ACCOUNT_REQUIRED', message:'Для игры в мультиплеер войдите в аккаунт.'});
+      profile = {nick:'Гость-' + (++guestSeq), guest:true};
+    }
+    const code = String(data.code || '').trim().toUpperCase().slice(0, 8);
+    let room;
+    if(code){
+      room = rooms[code];
+      if(!room) return socket.emit('room:error', {message:'Лобби ' + code + ' не найдено. Проверьте код.'});
+      if(room.started) return socket.emit('room:error', {message:'В лобби ' + code + ' матч уже идёт.'});
+    } else if(!data.create) room = Object.values(rooms).find(r => !r.started && !(r.settings.ranked && profile.guest) && Number.isInteger(nextOpenSlot(r)));
+    if(room && room.settings.ranked && profile.guest) return socket.emit('room:error', {code:'ACCOUNT_REQUIRED', message:'В рейтинговое лобби нужен аккаунт.'});
+    if(room && !Number.isInteger(nextOpenSlot(room))) return socket.emit('room:error', {message:'Лобби заполнено.'});
+    const id = 'p' + crypto.randomBytes(6).toString('hex');
+    room = room || createRoom(id, profile.nick);
+    const p = createLobbyPlayer(id, nextOpenSlot(room), profile);
+    p.guest = !!profile.guest; p.hero = pickFreeHero(room);
+    room.players[id] = p;
+    if(!room.players[room.hostId]) room.hostId = id;
+    attach(socket, room, p); emitLobby(room);
+  });
+  on('room:select', data => {
+    const room = roomOf(socket), pid = pidOf(socket), player = room?.players?.[pid];
+    if(!room || room.started || !player || !data) return;
+    const others = Object.values(room.players).filter(o => o.id !== pid);
+    if(Number.isInteger(data.slot) && data.slot >= 0 && data.slot < MAX_SLOTS && (data.slot % SLOTS_PER_TEAM) < teamSize(room) && !others.some(o => o.slot === data.slot)){ player.slot = data.slot; player.team = slotTeam(data.slot); }
+    if(typeof data.heroId === 'string' && HERO_IDS.includes(data.heroId) && others.filter(o => o.hero === data.heroId).length < (room.settings.ranked ? 1 : 2)) player.hero = data.heroId;
     emitLobby(room);
   });
   /* Настройки лобби — только владелец комнаты. */
-  socket.on('room:settings', data => {
+  on('room:settings', data => {
     const room = roomOf(socket);
     if(!room || room.started || !data) return;
-    if(room.hostId !== socket.id) return socket.emit('room:error',{message:'Настройки меняет только владелец лобби.'});
+    if(room.hostId !== pidOf(socket)) return socket.emit('room:error',{message:'Настройки меняет только владелец лобби.'});
     if(typeof data.mode === 'string' && MODE_SIZES[data.mode]) room.settings.mode = data.mode;
     if(typeof data.ruleset === 'string' && RULESETS.includes(data.ruleset)) room.settings.ruleset = data.ruleset;
     if(typeof data.fillBots === 'boolean') room.settings.fillBots = data.fillBots;
-    if(typeof data.ranked === 'boolean') room.settings.ranked = data.ranked;
+    if(typeof data.ranked === 'boolean'){
+      if(data.ranked && humansOf(room).some(p => p.guest)) socket.emit('room:error', {message:'Рейтинг недоступен: в лобби есть гости без аккаунта.'});
+      else room.settings.ranked = data.ranked;
+    }
     if(room.settings.ranked){
       room.settings.mode = '4v4'; room.settings.ruleset = 'allpick'; room.settings.fillBots = true;
       /* В рейтинге герои уникальны: повторы переназначаем. */
@@ -739,15 +467,15 @@ io.on('connection', socket => {
     repackRoom(room);
     emitLobby(room);
   });
-  socket.on('room:swap', () => {
+  on('room:swap', () => {
     const room = roomOf(socket);
-    if(!room || room.started || room.hostId !== socket.id) return;
+    if(!room || room.started || room.hostId !== pidOf(socket)) return;
     for(const player of humansOf(room)){ if(player.slot >= 0){ player.slot = (player.slot + SLOTS_PER_TEAM) % MAX_SLOTS; player.team = slotTeam(player.slot); } }
     emitLobby(room);
   });
-  socket.on('room:balance', () => {
+  on('room:balance', () => {
     const room = roomOf(socket);
-    if(!room || room.started || room.hostId !== socket.id) return;
+    if(!room || room.started || room.hostId !== pidOf(socket)) return;
     const people = humansOf(room);
     for(const player of people){ player.slot = -1; player.team = -1; }
     people.forEach((player, index) => {
@@ -757,89 +485,93 @@ io.on('connection', socket => {
     });
     emitLobby(room);
   });
-  function removeFromLobby(room, id, reason){
-    delete room.players[id]; socketRooms.delete(id);
-    const target = io.sockets.sockets.get(id);
-    if(target){ target.leave(room.id); if(reason) target.emit('room:left',{reason}); }
-  }
-  socket.on('room:kick', data => {
+  on('room:kick', data => {
     const room = roomOf(socket);
-    if(!room || room.started || room.hostId !== socket.id || !data || data.id === socket.id || !room.players[data.id] || room.players[data.id].bot) return;
+    if(!room || room.started || room.hostId !== pidOf(socket) || !data || data.id === pidOf(socket) || !room.players[data.id]) return;
     removeFromLobby(room, data.id, 'Владелец лобби исключил вас.');
-    emitLobby(room);
   });
-  socket.on('room:leave', () => {
+  on('room:leave', () => { const room = roomOf(socket); if(room && !room.started) removeFromLobby(room, pidOf(socket), 'Вы покинули лобби.'); });
+  on('room:disband', () => {
     const room = roomOf(socket);
-    if(!room || room.started) return;
-    removeFromLobby(room, socket.id, 'Вы покинули лобби.');
-    if(!humansOf(room).length) delete rooms[room.id];
-    else { if(room.hostId === socket.id) room.hostId = humansOf(room)[0].id; emitLobby(room); }
+    if(!room || room.started || room.hostId !== pidOf(socket)) return;
+    for(const p of humansOf(room)) removeFromLobby(room, p.id, 'Лобби распущено.');
   });
-  socket.on('room:disband', () => {
-    const room = roomOf(socket);
-    if(!room || room.started || room.hostId !== socket.id) return;
-    for(const player of humansOf(room)) removeFromLobby(room, player.id, 'Лобби распущено.');
-    delete rooms[room.id];
-  });
-  socket.on('room:start', () => {
-    const room = roomOf(socket);
-    if(!room || room.started) return socket.emit('room:error',{message:'Комната уже запущена.'});
-    if(room.hostId !== socket.id) return socket.emit('room:error',{message:'Стартовать может только хост.'});
+  on('room:start', () => {
+    const room = roomOf(socket), fail = message => socket.emit('room:error', {message});
+    if(!room || room.started) return fail('Комната уже запущена.');
+    if(room.hostId !== pidOf(socket)) return fail('Стартовать может только хост.');
+    for(const p of humansOf(room)) if(!p.sid) removeFromLobby(room, p.id);
     const people = humansOf(room);
-    if(people.some(player => player.slot < 0)) return socket.emit('room:error',{message:'Есть игроки без места. Пусть займут слот.'});
-    if(!room.settings.fillBots && people.length < 2) return socket.emit('room:error',{message:'Нужен ещё игрок или включите ботов.'});
-    if(!startRoom(room)) return socket.emit('room:error',{message:'Распределите игроков по командам поровну (или включите ботов).'});
-    socket.emit('room:started');
+    if(people.some(p => p.slot < 0)) return fail('Есть игроки без места. Пусть займут слот.');
+    if(!room.settings.fillBots && people.length < 2) return fail('Нужен ещё игрок или включите ботов.');
+    if(!startRoom(room)) return fail('Распределите игроков по командам поровну (или включите ботов).');
   });
-  /* Хост управляет ботами: его клиент считает их ИИ и присылает данные от имени бота. */
-  socket.on('botProxy', msg => {
-    const room = roomOf(socket);
-    if(!room || !room.started || room.hostId !== socket.id || !msg || typeof msg.botId !== 'string') return;
-    const bot = room.state?.[msg.botId];
-    if(!bot || !bot.bot) return;
-    const proxy = {id:bot.id, to:(...args) => socket.to(...args)};
-    if(msg.type === 'input') handleInput(proxy, msg.payload);
-    else if(msg.type === 'stats') handlePlayerStats(proxy, msg.payload);
-    else if(msg.type === 'damage') handlePlayerDamage(proxy, msg.payload);
-    else if(msg.type === 'snapshot') handlePlayerSnapshot(proxy, msg.payload);
-    else if(msg.type === 'anim') handlePlayerAnim(proxy, msg.payload);
-  });
-  socket.on('playerInput', input => handleInput(socket, input));
-  socket.on('playerStats', stats => handlePlayerStats(socket, stats));
-  socket.on('buyback', data => handleBuyback(socket, data));
-  socket.on('ward:buy', (data, ack) => handleWardBuy(socket, data, ack));
-  socket.on('ward:discard', () => handleWardDiscard(socket));
-  socket.on('ward:place', (data, ack) => handleWardPlace(socket, data, ack));
-  socket.on('playerDamage', data => handlePlayerDamage(socket, data));
-  socket.on('playerSkill', data => handlePlayerSkill(socket,data));
-  socket.on('playerAnim', data => handlePlayerAnim(socket,data));
-  socket.on('playerSnapshot', data => handlePlayerSnapshot(socket,data));
-  socket.on('disconnect', () => {
-    emitOnlineCount();
-    const room = roomOf(socket); socketRooms.delete(socket.id); if(!room) return;
-    delete room.players[socket.id];
-    const people = humansOf(room);
-    if(!people.length){
-      for(const player of Object.values(room.players)) socketRooms.delete(player.id);
-      delete rooms[room.id];
-      return;
+  /* ----- матч ----- */
+  const inMatch = fn => data => { const room = roomOf(socket), pid = pidOf(socket); if(room && room.started && !room.over && data != null){ if(room.hostId === pid) room.hostSeen = Date.now(); fn(room, pid, data); } };
+  on('ready', inMatch((room, pid) => { room.players[pid].ready = true; }));
+  on('hidden', inMatch((room, pid, v) => { room.players[pid].hidden = !!v; if(v && room.hostId === pid) setHost(room, pickHost(room)); }));
+  on('st', inMatch((room, pid, data) => {
+    if(!Array.isArray(data.h)) return;
+    for(const r of data.h.slice(0, 8)){
+      if(!Array.isArray(r) || r.length < 11 || !r.every(Number.isFinite)) continue;
+      const st = controls(room, pid, r[0]); if(!st) continue;
+      st.x = clamp(r[1], 0, WORLD_SIZE); st.y = clamp(r[2], 0, WORLD_SIZE); st.gold = clamp(r[8], 0, 1e8);
+      if(Date.now() < (st.goldHoldUntil || 0)) st.gold = Math.min(st.gold, st.gold0 ?? st.gold);
+      if(r[9] & 1) st.alive = true;                       /* возрождение; смерть приходит отдельным событием */
+      st.row = [st.slot, st.x, st.y, r[3], r[4], Math.max(1, r[5]), r[6], r[7], st.gold, st.alive ? r[9] : r[9] & ~1, r[10], num(data.t, 0, 1e13)];
+      st.dirty = true;
     }
-    const hostLeft = room.hostId === socket.id;
-    if(hostLeft) room.hostId = people[0].id;
-    if(!room.started){ emitLobby(room); return; }
-    if(room.state) delete room.state[socket.id];
-    io.to(room.id).emit('match:player-left',{message:'Игрок отключился.'});
-    if(hostLeft) io.to(room.id).emit('room:host',{hostId:room.hostId});
-    io.to(room.id).emit('gameState',gameState(room));
+  }));
+  on('snap', inMatch((room, pid, d) => { const st = controls(room, pid, d.s); if(!st || JSON.stringify(d).length > 12000) return; st.snap = d; socket.to(room.id).emit('snap', d); }));
+  on('hits', inMatch((room, pid, list) => {
+    if(!Array.isArray(list)) return;
+    const out = new Map();
+    for(const [by, to, dmg] of list.slice(0, 200)){
+      const src = controls(room, pid, by), target = room.bySlot[to];
+      if(!src || !target || src.team === target.team || !(dmg > 0) || !target.alive) continue;
+      const d = Math.min(dmg, 8000), e = target.dmgLog[by] || (target.dmgLog[by] = {t:0, n:0}), now = Date.now();
+      if(now - e.t > 10000) e.n = 0; e.t = now; e.n += d;
+      const owner = ownerOf(room, target); if(!out.has(owner)) out.set(owner, []);
+      out.get(owner).push([by, to, d]);
+    }
+    for(const [owner, l] of out) toPlayer(owner, 'hits', l);
+  }));
+  on('thits', inMatch((room, pid, list) => {
+    if(!Array.isArray(list)) return;
+    for(const [by, id, dmg] of list.slice(0, 200)) if(by < 0 ? room.hostId === pid : controls(room, pid, by)) hurtTower(room, String(id), Number(dmg), by);
+  }));
+  on('dead', inMatch((room, pid, d) => { const st = controls(room, pid, d.s); if(st) heroDied(room, st, d.by, d.r); }));
+  /* Визуальные события героя: удар, способность, предмет, руна; сервер только проверяет хозяина и пересылает */
+  on('ev', inMatch((room, pid, d) => {
+    if(typeof d !== 'object' || (d.k === 'tw' ? room.hostId !== pid : !controls(room, pid, d.s))) return;
+    if(d.k === 'cc'){ const t = room.bySlot[d.to]; if(t) toPlayer(ownerOf(room, t), 'ev', d); return; }
+    socket.to(room.id).emit('ev', d);
+  }));
+  /* Мир: только от хоста */
+  on('cr', inMatch((room, pid, buf) => { if(room.hostId !== pid || !Buffer.isBuffer(buf) || buf.length > 12000) return; room.hostSeen = Date.now(); stream(room, 'cr', buf, socket.id); }));
+  for(const ev of ['crn','crd']) on(ev, inMatch((room, pid, d) => { if(room.hostId === pid) socket.to(room.id).emit(ev, d); }));
+  on('crh', inMatch((room, pid, list) => { if(Array.isArray(list)) toPlayer(room.hostId, 'crh', list.slice(0, 300).filter(h => controls(room, pid, h[1]))); }));
+  on('world?', inMatch((room, pid) => { if(room.hostId !== pid) toPlayer(room.hostId, 'world?'); }));
+  on('ward:buy', (data, ack) => handleWardBuy(socket, data, ack));
+  on('ward:discard', () => handleWardDiscard(socket));
+  on('ward:place', (data, ack) => handleWardPlace(socket, data, ack));
+  function leaveMatch(room, pid, sock){
+    const p = room.players[pid]; if(!p) return;
+    p.left = true; p.sid = null; p.offAt = Date.now(); sock.leave(room.id); sock.data.pid = null; playerRoom.delete(pid);
+    if(!room.over) sock.to(room.id).emit('note', {text:(p.nick || 'Игрок') + ' вышел — за героя играет бот'});
+  }
+  on('match:leave', () => { const room = roomOf(socket); if(room && room.started) leaveMatch(room, pidOf(socket), socket); });
+  on('disconnect', () => {
+    emitOnlineCount();
+    const room = roomOf(socket), p = room?.players[pidOf(socket)];
+    if(!p || p.sid !== socket.id) return;
+    p.sid = null; p.offAt = Date.now();
+    if(room.started && !room.over) io.to(room.id).emit('note', {text:(p.nick || 'Игрок') + ' потерял связь'});
   });
 });
-
+let lastErr = 0;
 setInterval(() => {
-  const dt = 1/TICK_RATE;
-  for(const room of Object.values(rooms)){
-    tickRoom(room, dt);
-    if(room.started) io.to(room.id).emit('gameState', gameState(room));
-  }
-}, 1000/TICK_RATE);
-
-server.listen(PORT, () => console.log(`Shadow Rampage authoritative server on ${PORT}`));
+  const now = Date.now();
+  for(const room of Object.values(rooms)) try { tickRoom(room, now); } catch(err) { if(now - lastErr > 5000){ lastErr = now; console.error('tick', err); } }
+}, TICK_MS);
+server.listen(PORT, () => console.log(`DotaSense server on ${PORT}`));
