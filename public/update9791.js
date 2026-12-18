@@ -128,11 +128,11 @@ function itemAdvice(heroId, enemyIds, live){
   if(enemies.length){
     if(cnt.melee >= 3 && me.includes('squishy')) push('bkb', 'Много ближних бойцов: БКБ режет урон атак на 72% и снимает оглушение.');
     if(cnt.ranged >= 3) push('evsyutin', 'Много дальних бойцов: +500 здоровья помогает пережить фокус.');
-    if(cnt.tank >= 2) push('dagonEmpire', 'Несколько танков: магический урон 1200 игнорирует броню.');
+    if(cnt.tank >= 2) push('dagonEmpire', 'Несколько танков: магический урон 650 игнорирует броню.');
     if(cnt.squishy >= 2 && me.includes('melee')) push('tornBrainHand', 'Хрупкие враги: телепорт к цели и 350 урона добивают их.');
-    if(cnt.squishy >= 2 && !me.includes('melee')) push('brainEye', 'Хрупкие враги: +100 дальности — бей раньше, чем они подойдут.');
+    if(cnt.squishy >= 2 && !me.includes('melee')) push('brainEye', 'Хрупкие враги: +160 дальности — бей раньше, чем они подойдут.');
     if(enemies.length >= 3) push('satanic', 'Затяжные драки: +660 HP и вампиризм.');
-    push('ilyaHair', 'Оглушение выбранного врага на 4 сек. — выключай главную угрозу.');
+    push('ilyaHair', 'Оглушение выбранного врага на 2 сек. — выключай главную угрозу.');
   }
   /* 4. Ранняя игра */
   if(live && typeof gameTime !== 'undefined' && gameTime < 240) push('tango', 'Ранняя игра: танго лечит и экономит золото.');
@@ -584,7 +584,7 @@ window.addEventListener('keydown', e => {
 /* Положение кнопок: в верхней панели главного меню, справа внизу в выборе героя, сверху в матче. */
 const tools = document.getElementById('game-tools');
 const caption = document.getElementById('dsplus-caption');
-function menuOther(){ return typeof gameState !== 'undefined' && gameState === 'menu' && typeof menuStage !== 'undefined' && menuStage !== 'home' && window.innerWidth >= 900 && window.innerHeight >= 560; }
+function menuOther(){ return typeof gameState !== 'undefined' && gameState === 'menu' && typeof menuStage !== 'undefined' && menuStage !== 'home' && !document.body.classList.contains('ds-home') && window.innerWidth >= 900 && window.innerHeight >= 560; }
 function syncDock(){
   document.body.classList.toggle('ds-dock-bottom', menuOther());
   window.dsToolsReserve = (tools && document.body.classList.contains('ds-home')) ? tools.offsetWidth : 0;

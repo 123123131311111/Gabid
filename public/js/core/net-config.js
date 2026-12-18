@@ -17,6 +17,6 @@
     var opts = {transports:['websocket', 'polling'], reconnectionDelay:400, reconnectionDelayMax:2500};
     return window.DOTASENSE_SERVER ? io(window.DOTASENSE_SERVER, opts) : io(opts);
   };
-  /* клиент socket.io: в приложении — локальная копия (vendor/), на сайте — с сервера */
-  document.write('<script src="' + (desktop ? './vendor/socket.io.min.js' : '/socket.io/socket.io.js') + '"><\/script>');
+  /* клиент socket.io лежит вместе с игрой — одинаково для сайта и приложения */
+  document.write('<script src="./vendor/socket.io.min.js?v=4"><\/script>');
 })();

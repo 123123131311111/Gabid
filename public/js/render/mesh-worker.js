@@ -4,7 +4,7 @@ const V = (self.location.search || '');
 importScripts('../../hero3d.js' + V, '../../demon3d.js' + V);
 try { importScripts('../../update01005.js' + V); } catch(e) {}
 try { importScripts('../../update01007.js' + V); } catch(e) {}
-importScripts('../../heroes-v2.js' + V, '../../heroes-v2-cast.js' + V, './world-models.js' + V);
+importScripts('../../heroes-v2.js' + V, '../../heroes-v2-cast.js' + V, '../../heroes-v3.js' + V, '../../heroes-v3-new.js' + V, './world-models.js' + V);
 const H = self.Hero3D, streams = new Map();
 const send = (msg, mesh) => {
   const tr = [mesh.pos.buffer]; if(mesh.col) tr.push(mesh.col.buffer); if(mesh.idx) tr.push(mesh.idx.buffer);
@@ -29,7 +29,8 @@ self.onmessage = e => {
     const st = {ref: null}; let pr = d.first || 0;
     const jobs = d.frames.map(f => ({d, f, st}));
     /* первый кадр покоя — вперёд очереди, чтобы боец появился сразу; остальные — по порядку */
-    q.splice(pr ? 0 : q.length, 0, ...jobs); start();
+    let k = 0; while(k < q.length && q[k].lead) k++;
+    jobs[0].lead = true; q.splice(k, 0, jobs[0]); const rest = jobs.slice(1); if(pr) q.splice(k + 1, 0, ...rest); else q.push(...rest); start();
   } else if(d.t === 'stream'){
     let st = streams.get(d.key); if(!st || d.reset){ if(streams.size > 6) streams.clear(); streams.set(d.key, st = {ref: null}); }
     try {

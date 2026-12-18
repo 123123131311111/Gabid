@@ -78,10 +78,18 @@ void main(){
   }
   float metal=smoothstep(.36,.62,sh);
   vec3 alb=pow(base,vec3(2.1));
-  alb*=mix(.74+.36*a+.22*b, .86+.18*a+.1*b, metal);
+  alb*=mix(.74+.36*a+.22*b, .80+.22*a+.12*b, metal);
+  if(detail>.3){
+    /* ткань — переплетение нитей, кожа — поры, металл — царапины и потёртые светлые грани */
+    float wv=sin(vM.x*210.+vM.z*90.)*sin(vM.y*210.); float cloth=(1.-metal)*smoothstep(.0,.25,.32-sh);
+    alb*=1.+wv*.10*cloth;
+    float scr=smoothstep(.80,.97,vn(vec3(vM.x*9.+vM.y*34.,vM.y*7.-vM.z*30.,vM.z*11.)))*metal;
+    alb=mix(alb,alb*1.9+.05,scr*.55); float grime=smoothstep(.35,.8,vn(vM*3.1+7.))*smoothstep(1.5,.1,vM.y);
+    alb*=1.-.34*grime; alb*=.9+.2*smoothstep(.2,2.3,vM.y);
+  }
   vec3 L=normalize(vec3(-.5,.68,.56)), F=normalize(vec3(.82,.1,.42)), R=normalize(vec3(.25,.45,-.95));
   float key=max(0.,(dot(N,L)+.16)/1.16), fil=max(0.,dot(N,F)), rim=pow(max(0.,dot(N,R)),1.2);
-  float fr=pow(1.-max(0.,N.z),3.);
+  float fr=pow(1.-max(0.,N.z),3.); float curv=clamp(length(fwidth(N))*1.4,0.,1.);
   float ao=mix(.5,1.,smoothstep(-.1,1.25,vM.y))*mix(.72,1.,smoothstep(-.9,.35,N.y));
   vec3 amb=mix(vec3(.10,.085,.11),vec3(.26,.31,.40),N.y*.5+.5);
   vec3 c=alb*(1.-metal*.35)*(amb*ao*1.25+key*vec3(1.58,1.36,1.14)*mix(ao,1.,.5)+fil*vec3(.16,.24,.42));
@@ -90,10 +98,11 @@ void main(){
   c+=sp*mix(vec3(1.,.95,.86),alb*2.6+.12,metal)*(.75+.5*b);
   float sky=smoothstep(-.15,.55,N.y+.25*(a-.5)), hor=exp(-pow((N.y-.02)*7.,2.));
   c+=metal*alb*(sky*vec3(.52,.62,.8)+.1)*1.1; c-=metal*hor*alb*.35;
-  c+=(rim*.75+fr*.34)*mix(vec3(.42,.5,.66),rimC,.62)*(.35+.65*ao)*look.x;
+  c+=metal*curv*alb*.9*detail;
+  c+=(rim*.82+fr*.40)*mix(vec3(.42,.5,.66),rimC,.62)*(.35+.65*ao)*look.x;
   c=c*look.z; c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
   c=pow(clamp(c,0.,1.),vec3(1./2.15));
-  float l=dot(c,vec3(.3,.59,.11)); c=mix(vec3(l),c,1.06);
+  float l=dot(c,vec3(.3,.59,.11)); c=mix(vec3(l),c,1.16);
   c=mix(c,vec3(1.,.93,.85),flash);
   oC=vec4(clamp(c,0.,1.),1.); oG=vec4(0.,0.,0.,1.);
 }`;
@@ -300,7 +309,7 @@ function commit(shadows){
   gl.bindFramebuffer(gl.FRAMEBUFFER,AT.fb); gl.disable(gl.SCISSOR_TEST); gl.viewport(0,0,AT.w,AT.h);
   gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]); gl.clearBufferfv(gl.COLOR,1,[0,0,0,0]); gl.clearBufferfv(gl.DEPTH,0,[1]);
   gl.useProgram(PM.p); gl.enable(gl.SCISSOR_TEST); const U = PM.u;
-  gl.uniform1f(U.detail,SOFT?0:.7); gl.uniform3f(U.look,1.1,1,.98);
+  gl.uniform1f(U.detail,SOFT?0:.85); gl.uniform3f(U.look,1.1,1,.98);
   for(const q of list){
     const m = q.m, vy = AH-q.cy-q.ch; gl.viewport(q.cx,vy,q.cw,q.ch); gl.scissor(q.cx,vy,q.cw,q.ch);
     const f = m.ppu*m.dd0*sc, cx = m.ax*sc+6, cy = m.ay*sc+6-1.3*CP*f/m.dd0;

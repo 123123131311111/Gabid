@@ -213,7 +213,9 @@ function strikeFx(B,c,t){                  /* вспышка удара и сл�
 function muzzle(B,tip,c){ const P = B.P, S = B.S; if(P.rp.kind==='idle'||P.rp.kind==='walk') return; const k = B.c.att==='burst'&&P.rp.kind==='attack'?Math.max(bell(P.rp.p,.3,.04),bell(P.rp.p,.5,.04),bell(P.rp.p,.7,.04)):bell(P.rp.p,.44,.06); if(k<.05) return; const d = P.wR; G(S,tip,.07+.1*k,c[1]); for(let i=0;i<7;i++){ const a = i/7*TAU, v = add(mul(d,.5),[cos(a)*.22,sin(a)*.22,0]); S.cone(tip,add(tip,mul(v,.9*k)),.05*k+.01,i%2?c[0]:c[1],{glow:1,seg:5}); } S.cone(tip,add(tip,mul(d,.85*k)),.09*k+.01,c[0],{glow:1,seg:6}); }
 
 /* ---------- регистрация ---------- */
+const REG = {};
 function hero(id,cfg,look){
+  REG[id] = {cfg,look};
   const st = IDLE[cfg.style], c = Object.assign({b:1,l:1,att:'slash',casts:['raise','point','roar','slam'],col:['#ffffff','#ffffff']},cfg); c.I = Object.assign({},st,cfg.idle||{}); c.gunlike = !!st.fore; if(c.gunlike) c.rangedGun = true;
   CN[id] = c.casts.length; if(!ANIM[id]) ANIM[id] = []; ANIM[id] = [{kind:'attack',p:.3},{kind:'attack',p:.5},{kind:'walk',p:.25},{kind:'walk',p:.75},{kind:'cast',slot:0,p:.5}];
   MODELS[id] = (S,d,t,pose) => {
@@ -224,5 +226,5 @@ function hero(id,cfg,look){
   };
 }
 const use = (S,B) => (S._B = B);
-H.kit.v2 = {hero,use,A,IDLE,body,head,robe,cape,skirt,belt,plate,pads,hood,weapon,blade,staff,axeHead,hammer,shield,gun,flame,orb,crystal,motes,muzzle,strand,spikes,horn,mixc};
+H.kit.v2 = {REG,hero,use,A,IDLE,body,head,robe,cape,skirt,belt,plate,pads,hood,weapon,blade,staff,axeHead,hammer,shield,gun,flame,orb,crystal,motes,muzzle,strand,spikes,horn,mixc};
 })();

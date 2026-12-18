@@ -11,9 +11,9 @@
 const warn = (tag, err) => { if(!warn[tag]){ warn[tag] = 1; try { console.warn('update01042 ' + tag + ':', err); } catch(e) {} } };
 if(typeof drawShop !== 'function' || typeof SHOP_ITEMS === 'undefined') return;
 
-const LATEST = '0.10.4.2';
+const LATEST = '0.12.0';
 /* Самые свежие правки — первыми. Только то, что реально есть в журнале обновлений. */
-const ITEM_CHANGES = {
+const ITEM_CHANGES = window.ITEM_CHANGES = {
   tango:        [{v:'0.10.4.2', t:'Цена снижена на 30 монет: 84 → 54.'}],
   mango:        [{v:'0.10.4.2', t:'Цена снижена на 30 монет: 65 → 35.'}],
   evsyutin:     [{v:'0.10.4', t:'Цена снижена на 200 монет: 1163 → 963.'}],
@@ -159,6 +159,7 @@ function drawPanel(id, anchor, h){
   /* позиция: справа от карточки, если места нет — слева; по высоте прижимаем к экрану */
   let px = anchor.x + anchor.w + 10;
   if(px + PW > VW - 8) px = anchor.x - PW - 10;
+  { const D = shopLayout(); if(D.dock) px = D.r.x - PW - 12; }   /* 0.13.0: лавка справа — описание слева от неё, предметы не закрывает */
   px = Math.max(8, Math.min(px, VW - PW - 8));
   let py = anchor.y;
   py = Math.max(8, Math.min(py, VH - ph - 8));
@@ -255,7 +256,7 @@ function hoverTarget(L){
     if(inside(r) && mouse.y >= L.gy - 2 && mouse.y <= L.gy + L.gh + 2) return {id: ids[i], rect: r};
   }
   for(const slot of shopGuideSlots(L)) if(inside(slot.rect)) return {id: slot.id, rect: slot.rect};
-  if(L.wide && playerHero){                       /* инвентарь в нижней панели магазина */
+  if(L.wide && L.footerH && playerHero){                       /* инвентарь в нижней панели магазина */
     const fx = L.gx, fy = L.gy + L.gh + 8;
     for(let i = 0; i < 6; i++){
       const it = playerHero.inventory[i]; if(!it || !SHOP_ITEMS[it.id]) continue;
@@ -274,8 +275,8 @@ function drawChangedTags(L){
     if(row < shopScrollRow || row >= shopScrollRow + L.visibleRows) continue;
     const c = ITEM_CHANGES[ids[i]];
     if(!(c && c[0] && c[0].v === LATEST)) continue;
-    const r = shopItemRect(i, L);
-    if(r.y < L.gy - 2 || r.y + r.h > L.gy + L.gh + 2) continue;
+    const r0 = shopItemRect(i, L), r = L.dock ? {x:r0.x + 4 - (r0.w - 34), y:r0.y + 24 + (RECIPES[ids[i]] ? 18 : 0) - r0.h, w:r0.w, h:r0.h} : r0;
+    if(r0.y < L.gy - 2 || r0.y + r0.h > L.gy + L.gh + 2) continue;
     ctx.save();
     ctx.font = 'bold 9px ' + F; const w = ctx.measureText('ИЗМ.').width + 8;
     ctx.fillStyle = 'rgba(214,170,70,0.96)'; ctx.fillRect(r.x + r.w - w - 4, r.y + r.h - 20, w, 14);

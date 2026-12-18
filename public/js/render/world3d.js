@@ -22,6 +22,10 @@ function pose3D(u){
     else if(u.summonKind==='vyDog'){ def = u._d3||(u._d3={id:'vy_dog',skinId:t,color:'#8a2a1e'}); radius *= 1.15; anim = std(); }
     else if(u.summonKind==='senseRobot'){ def = u._d3||(u._d3={id:'sense_robot',skinId:t,color:'#ffb347'}); radius *= 1.2; anim = std(); }
     else if(u.summonKind==='mo3giDrone'){ const br = !!(u.owner && u.owner.def && u.owner.def.id==='mo3gi' && baseSkin(u.owner.skinId)==='mo3giArcana'); def = u._d3||(u._d3={id:br?'mon_drone_brain':'mon_drone',skinId:t,color:'#ffffff'}); }
+    else if(u.summonKind==='steelCopy' && u.copyDef){ def = u.copyDef; anim = std(); }
+    else if(u.summonKind==='electricRemnant' && u.owner && u.owner.def){ def = u.owner.def; radius = 24; fa = u._fa===undefined?(u._fa = u.owner.facing||0):u._fa; }
+    else if(u.summonKind==='iceGolem') def = u._d3||(u._d3={id:'mon_icegolem',skinId:t,color:'#8eeaff'});
+    else if(u.summonKind==='healingWard') def = u._d3||(u._d3={id:'mon_healward',skinId:t,color:'#59f08c'});
   }
   return def && Hero3D.has(def.id) ? {def,radius,fa,anim} : null;
 }

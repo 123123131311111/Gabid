@@ -1,0 +1,77 @@
+/* DotaSense 0.13.0 — шрифты лежат в самой игре (Forum и Fira Sans Condensed, лицензия OFL) и подменяют системные имена,
+   поэтому весь текст на канвасе и в окнах выглядит одинаково на любом компьютере и без интернета. */
+@font-face{font-family:'Segoe UI';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Segoe UI';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Segoe UI';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-500-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Segoe UI';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Segoe UI';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-700-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Segoe UI';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Trebuchet MS';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Trebuchet MS';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Trebuchet MS';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-500-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Trebuchet MS';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Trebuchet MS';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-700-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Trebuchet MS';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Consolas';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Consolas';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Consolas';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-500-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Consolas';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Consolas';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-700-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Consolas';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Rubik';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Rubik';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Rubik';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-500-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Rubik';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Rubik';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-700-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Rubik';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'DS Body';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'DS Body';font-weight:400;font-display:block;src:url(./fonts/fira-sans-condensed-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'DS Body';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-500-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'DS Body';font-weight:500 600;font-display:block;src:url(./fonts/fira-sans-condensed-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'DS Body';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-cyrillic-700-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'DS Body';font-weight:700 900;font-display:block;src:url(./fonts/fira-sans-condensed-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Georgia';font-weight:400 900;font-display:block;src:url(./fonts/forum-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Georgia';font-weight:400 900;font-display:block;src:url(./fonts/forum-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Forum';font-weight:400 900;font-display:block;src:url(./fonts/forum-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Forum';font-weight:400 900;font-display:block;src:url(./fonts/forum-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Philosopher';font-weight:400 900;font-display:block;src:url(./fonts/forum-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Philosopher';font-weight:400 900;font-display:block;src:url(./fonts/forum-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'DS Title';font-weight:400 900;font-display:block;src:url(./fonts/forum-cyrillic-400-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'DS Title';font-weight:400 900;font-display:block;src:url(./fonts/forum-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+
+/* ---------- кнопки справа вверху: одна линия с новой панелью меню ---------- */
+body.ui-overlay #game-tools, body.ui-draft #leaderboard-open, body.ui-draft #online-counter { display: none !important; }
+body.ds-home #game-tools { padding-right: calc(12px * var(--ds-s)); gap: 0; height: calc(var(--ds-bar-h) - 4px); }
+body.ds-home #game-tools #sensiki-box, body.ds-home #game-tools #quests-box, body.ds-home #game-tools #dsplus-box { height: 100%; border: 0 !important; align-items: stretch; }
+body.ds-home #game-tools #sensiki-btn, body.ds-home #game-tools #quests-btn, body.ds-home #game-tools #dsplus-btn {
+  height: 100%; border: 0; border-left: 1px solid rgba(217,179,106,.16); border-radius: 0; background: none; box-shadow: none; padding: 0 calc(14px * var(--ds-s));
+}
+body.ds-home #game-tools #sensiki-btn:hover, body.ds-home #game-tools #quests-btn:hover, body.ds-home #game-tools #dsplus-btn:hover,
+body.ds-home #game-tools #sensiki-btn[aria-expanded="true"], body.ds-home #game-tools #quests-btn[aria-expanded="true"], body.ds-home #game-tools #dsplus-btn[aria-expanded="true"] {
+  border: 0; border-left: 1px solid rgba(217,179,106,.3); background: linear-gradient(180deg, rgba(217,179,106,.04), rgba(217,179,106,.2)); box-shadow: inset 0 -2px #e6bf74; filter: none; transform: none;
+}
+body.ds-home #game-tools .sk-col small, body.ds-home #game-tools .dsp-col small { display: none; }
+body.ds-home #game-tools .qb-name, body.ds-home #game-tools .dsp-name { font: 400 calc(16px * var(--ds-s))/1 'DS Title', serif; letter-spacing: .04em; color: #eadfc6; }
+body.ds-home #game-tools #sensiki-amount { font: 700 calc(17px * var(--ds-s))/1 'DS Body', sans-serif; color: #cfeaff; }
+body.ds-home #game-tools #dsplus-btn, body.ds-home #game-tools #dsplus-btn.has-hint, body.ds-home #game-tools #dsplus-box.locked #dsplus-btn { animation: none; box-shadow: none; border-top: 0; border-right: 0; border-bottom: 0; }
+body.in-match #game-tools { background: linear-gradient(180deg, rgba(34,37,43,.94), rgba(13,14,17,.94)); border: 1px solid rgba(217,179,106,.55); border-top: 0; border-radius: 0 0 8px 8px; right: 8px; padding-right: 0; height: 42px; }
+/* ---------- окна: тот же камень и бронза ---------- */
+.acc-panel, .leaderboard-panel, .mode-panel, .qm-panel {
+  border: 2px solid #a67c3f !important; border-radius: 0 !important; color: #eadfc6;
+  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 16px), calc(100% - 16px) 100%, 16px 100%, 0 calc(100% - 16px), 0 16px);
+  background: linear-gradient(135deg, #c99a52 12px, transparent 12px) 0 0/50% 50% no-repeat, linear-gradient(225deg, #c99a52 12px, transparent 12px) 100% 0/50% 50% no-repeat, linear-gradient(45deg, #c99a52 12px, transparent 12px) 0 100%/50% 50% no-repeat, linear-gradient(315deg, #c99a52 12px, transparent 12px) 100% 100%/50% 50% no-repeat,
+    radial-gradient(90% 70% at 50% 0, rgba(150,96,40,.26), transparent 70%), linear-gradient(180deg, #23262c, #121317 60%, #0d0e11) !important;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.7), inset 0 1px 30px rgba(255,240,205,.05) !important;
+}
+.acc-panel h2, .leaderboard-panel h2, .mode-panel h1, .qm-panel h2 { color: #fff3d2 !important; background: none !important; -webkit-text-fill-color: #fff3d2; text-shadow: 0 2px 4px #000; letter-spacing: .06em; }
+.acc-primary, .acc-ghost, .acc-tabs button, .mode-actions button, .online-tools button, .lobby-tools button, #online-entry, #leaderboard-open, .qm-tabs button, .leaderboard-panel button, #sensiki-claim, .sk-quest-extra button, .dsp-buy {
+  font: 700 15px/1.1 'DS Body', 'Segoe UI', sans-serif !important; letter-spacing: .05em !important; text-shadow: 0 1px 2px rgba(0,0,0,.7) !important; border-radius: 4px !important;
+}
+.acc-ghost, .acc-tabs button, .online-tools button, .mode-actions button, .lobby-tools button, #leaderboard-open, .qm-tabs button, .leaderboard-panel button {
+  color: #e6cf9c !important; background: linear-gradient(180deg, #2f333a, #15171b) !important; border: 1px solid #8f6c3a !important; box-shadow: inset 0 1px rgba(255,240,205,.12), 0 2px 6px rgba(0,0,0,.5) !important;
+}
+.acc-ghost:hover, .acc-tabs button:hover, .online-tools button:hover, .mode-actions button:hover, .lobby-tools button:hover, #leaderboard-open:hover, .qm-tabs button:hover, .leaderboard-panel button:hover { color: #fff3d2 !important; border-color: #f2d596 !important; background: linear-gradient(180deg, #54452c, #1a1610) !important; }
+.acc-tabs button.active, .qm-tabs button.on, .qm-tabs button.active, .qm-tabs button[aria-selected="true"] { color: #fff3d2 !important; border-color: #f2d596 !important; background: linear-gradient(180deg, #6a5530, #221b10) !important; }
+.acc-primary, .mode-actions button:first-child, #online-entry, #sensiki-claim, .sk-quest-extra button:not(:disabled), .dsp-buy { color: #fff3d8 !important; background: linear-gradient(180deg, #e06344, #a8301f 48%, #5c1410) !important; border: 1px solid #e2bd78 !important; box-shadow: inset 0 1px rgba(255,235,200,.35), 0 3px 10px rgba(0,0,0,.6) !important; }
+.acc-primary:hover:not(:disabled), .mode-actions button:first-child:hover:not(:disabled), #online-entry:hover, #sensiki-claim:hover:not(:disabled), .sk-quest-extra button:not(:disabled):hover, .dsp-buy:hover:not(:disabled) { background: linear-gradient(180deg, #ff8a62, #cc4329 48%, #7a1c14) !important; border-color: #f7e0a8 !important; }
+.acc-panel button:disabled, .mode-panel button:disabled { filter: grayscale(.8) brightness(.7); }

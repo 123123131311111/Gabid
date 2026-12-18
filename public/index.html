@@ -3,15 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>DotaSense 3 — HTML5 • DOTA 4v4 / Онлайн 3v3 • 0.11.0</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Forum&family=Philosopher:wght@700&family=Rubik:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="./style.css?v=0.11.0">
-<link rel="stylesheet" href="./premium.css?v=0.11.0">
-<link rel="stylesheet" href="./quests.css?v=0.11.0">
-<link rel="stylesheet" href="./profile.css?v=0.11.0">
-<link rel="stylesheet" href="./ui-polish.css?v=0.11.0">
+<title>DotaSense 3 — HTML5 • DOTA 4v4 / Онлайн 3v3 • 0.13.0</title>
+<link rel="stylesheet" href="./style.css?v=0.13.0">
+<link rel="stylesheet" href="./premium.css?v=0.13.0">
+<link rel="stylesheet" href="./quests.css?v=0.13.0">
+<link rel="stylesheet" href="./profile.css?v=0.13.0">
+<link rel="stylesheet" href="./ui-polish.css?v=0.13.0">
+<link rel="stylesheet" href="./ui-0130.css?v=0.13.0">
 </head>
 <body>
 <div id="boot-loader" aria-live="polite" aria-label="Загрузка игры">
@@ -39,7 +37,7 @@
     <div class="boot-bar"><span id="boot-fill"></span></div>
     <div class="boot-row"><span id="boot-tip" class="boot-text">Загрузка мира...</span><span id="boot-pct">0%</span></div>
   </div>
-  <div class="boot-version">ВЕРСИЯ 0.11.0</div>
+  <div class="boot-version">ВЕРСИЯ 0.13.0</div>
 </div>
 <div id="topbar">
   <button id="online-entry" type="button">ОНЛАЙН 3 НА 3</button>
@@ -202,80 +200,88 @@
     <div class="acc-error" id="acc-error" role="alert"></div>
   </div>
 </section>
-<script src="./js/core/net-config.js?v=0.11.0"></script>
-<script src="./js/data/map-layout.js?v=0.11.0"></script>
-<script src="./js/core/engine.js?v=0.11.0"></script>
-<script src="./hero3d.js?v=0.11.0"></script>
-<script src="./heroes-v2.js?v=0.11.0"></script>
-<script src="./heroes-v2-cast.js?v=0.11.0"></script>
-<script src="./js/render/world-models.js?v=0.11.0"></script>
-<script src="./js/render/gl-models.js?v=0.11.0"></script>
-<script src="./js/data/hero-guides.js?v=0.11.0"></script>
-<script src="./js/data/changelog.js?v=0.11.0"></script>
-<script src="./js/data/ui-content.js?v=0.11.0"></script>
-<script src="./js/data/graphics-settings.js?v=0.11.0"></script>
-<script src="./js/render/map-textures.js?v=0.11.0"></script>
-<script src="./js/render/rune-visuals.js?v=0.11.0"></script>
-<script src="./js/render/roshan-visuals.js?v=0.11.0"></script>
-<script src="./js/ui/account-display.js?v=0.11.0"></script>
-<script src="./js/ui/avatars.js?v=0.11.0"></script>
-<script src="./js/ui/career-panel.js?v=0.11.0"></script>
-<script src="./js/ui/leaderboard-ui.js?v=0.11.0"></script>
-<script src="./js/ui/account-modal.js?v=0.11.0"></script>
-<script src="./js/ui/store-ui.js?v=0.11.0"></script>
-<script src="./skill-icons.js?v=0.11.0"></script>
-<script src="./game.js?v=0.11.0"></script>
-<script src="./demon3d.js?v=0.11.0"></script>
-<script src="./update973.js?v=0.11.0"></script>
-<script src="./update974.js?v=0.11.0"></script>
-<script src="./update979.js?v=0.11.0"></script>
-<script src="./update9791.js?v=0.11.0"></script>
-<script src="./update9901.js?v=0.11.0"></script>
-<script src="./update9902.js?v=0.11.0"></script>
-<script src="./update9904.js?v=0.11.0"></script>
-<script src="./update9905.js?v=0.11.0"></script>
-<script src="./update9907.js?v=0.11.0"></script>
-<script src="./update0100.js?v=0.11.0"></script>
-<script src="./update0100b.js?v=0.11.0"></script>
-<script src="./update0100c.js?v=0.11.0"></script>
-<script src="./update0100d.js?v=0.11.0"></script>
-<script src="./update0100e.js?v=0.11.0"></script>
-<script src="./update0100f.js?v=0.11.0"></script>
-<script src="./update01005.js?v=0.11.0"></script>
-<script src="./update01007.js?v=0.11.0"></script>
-<script src="./update0101.js?v=0.11.0"></script>
-<script src="./update01015.js?v=0.11.0"></script>
-<script src="./update0102.js?v=0.11.0"></script>
-<script src="./update01021.js?v=0.11.0"></script>
-<script src="./update0103.js?v=0.11.0"></script>
-<script src="./update01031.js?v=0.11.0"></script>
-<script src="./update01035.js?v=0.11.0"></script>
-<script src="./update01039.js?v=0.11.0"></script>
-<script src="./update0104.js?v=0.11.0"></script>
-<script src="./update01041.js?v=0.11.0"></script>
-<script src="./update01042.js?v=0.11.0"></script>
-<script src="./update01045.js?v=0.11.0"></script>
-<script src="./update0105.js?v=0.11.0"></script>
-<script src="./update01051.js?v=0.11.0"></script>
-<script src="./update01052.js?v=0.11.0"></script>
-<script src="./update01053.js?v=0.11.0"></script>
-<script src="./update01054.js?v=0.11.0"></script>
-<script src="./update01055.js?v=0.11.0"></script>
-<script src="./update01062.js?v=0.11.0"></script>
-<script src="./update01063.js?v=0.11.0"></script>
-<script src="./update01064.js?v=0.11.0"></script>
-<script src="./update01068.js?v=0.11.0"></script>
-<script src="./update01069.js?v=0.11.0"></script>
-<script src="./js/data/balance-0108.js?v=0.11.0"></script>
-<script src="./js/data/balance-0110.js?v=0.11.0"></script>
-<script src="./js/net/online.js?v=0.11.0"></script>
-<script src="./js/render/terrain3d.js?v=0.11.0"></script>
-<script src="./js/render/world3d.js?v=0.11.0"></script>
-<script src="./js/render/spellfx.js?v=0.11.0"></script>
-<script src="./js/render/spellfx-ult.js?v=0.11.0"></script>
-<script src="./js/audio/sound.js?v=0.11.0"></script>
-<script src="./js/render/visual-boost.js?v=0.11.0"></script>
-<script src="./js/ui/menu-scene.js?v=0.11.0"></script>
+<script src="./js/core/net-config.js?v=0.13.0"></script>
+<script src="./js/data/map-layout.js?v=0.13.0"></script>
+<script src="./js/core/engine.js?v=0.13.0"></script>
+<script src="./hero3d.js?v=0.13.0"></script>
+<script src="./heroes-v2.js?v=0.13.0"></script>
+<script src="./heroes-v2-cast.js?v=0.13.0"></script>
+<script src="./heroes-v3.js?v=0.13.0"></script>
+<script src="./heroes-v3-new.js?v=0.13.0"></script>
+<script src="./js/render/world-models.js?v=0.13.0"></script>
+<script src="./js/render/gl-models.js?v=0.13.0"></script>
+<script src="./js/data/hero-guides.js?v=0.13.0"></script>
+<script src="./js/data/changelog.js?v=0.13.0"></script>
+<script src="./js/data/ui-content.js?v=0.13.0"></script>
+<script src="./js/data/graphics-settings.js?v=0.13.0"></script>
+<script src="./js/render/map-textures.js?v=0.13.0"></script>
+<script src="./js/render/rune-visuals.js?v=0.13.0"></script>
+<script src="./js/render/roshan-visuals.js?v=0.13.0"></script>
+<script src="./js/ui/account-display.js?v=0.13.0"></script>
+<script src="./js/ui/avatars.js?v=0.13.0"></script>
+<script src="./js/ui/career-panel.js?v=0.13.0"></script>
+<script src="./js/ui/leaderboard-ui.js?v=0.13.0"></script>
+<script src="./js/ui/account-modal.js?v=0.13.0"></script>
+<script src="./js/ui/store-ui.js?v=0.13.0"></script>
+<script src="./skill-icons.js?v=0.13.0"></script>
+<script src="./game.js?v=0.13.0"></script>
+<script src="./demon3d.js?v=0.13.0"></script>
+<script src="./update973.js?v=0.13.0"></script>
+<script src="./update974.js?v=0.13.0"></script>
+<script src="./update979.js?v=0.13.0"></script>
+<script src="./update9791.js?v=0.13.0"></script>
+<script src="./update9901.js?v=0.13.0"></script>
+<script src="./update9902.js?v=0.13.0"></script>
+<script src="./update9904.js?v=0.13.0"></script>
+<script src="./update9905.js?v=0.13.0"></script>
+<script src="./update9907.js?v=0.13.0"></script>
+<script src="./update0100.js?v=0.13.0"></script>
+<script src="./update0100b.js?v=0.13.0"></script>
+<script src="./update0100c.js?v=0.13.0"></script>
+<script src="./update0100d.js?v=0.13.0"></script>
+<script src="./update0100e.js?v=0.13.0"></script>
+<script src="./update0100f.js?v=0.13.0"></script>
+<script src="./update01005.js?v=0.13.0"></script>
+<script src="./update01007.js?v=0.13.0"></script>
+<script src="./update0101.js?v=0.13.0"></script>
+<script src="./update01015.js?v=0.13.0"></script>
+<script src="./update0102.js?v=0.13.0"></script>
+<script src="./update01021.js?v=0.13.0"></script>
+<script src="./update0103.js?v=0.13.0"></script>
+<script src="./update01031.js?v=0.13.0"></script>
+<script src="./update01035.js?v=0.13.0"></script>
+<script src="./update01039.js?v=0.13.0"></script>
+<script src="./update0104.js?v=0.13.0"></script>
+<script src="./update01041.js?v=0.13.0"></script>
+<script src="./update01042.js?v=0.13.0"></script>
+<script src="./update01045.js?v=0.13.0"></script>
+<script src="./update0105.js?v=0.13.0"></script>
+<script src="./update01051.js?v=0.13.0"></script>
+<script src="./update01052.js?v=0.13.0"></script>
+<script src="./update01053.js?v=0.13.0"></script>
+<script src="./update01054.js?v=0.13.0"></script>
+<script src="./update01055.js?v=0.13.0"></script>
+<script src="./update01062.js?v=0.13.0"></script>
+<script src="./update01063.js?v=0.13.0"></script>
+<script src="./update01064.js?v=0.13.0"></script>
+<script src="./update01068.js?v=0.13.0"></script>
+<script src="./update01069.js?v=0.13.0"></script>
+<script src="./js/data/balance-0108.js?v=0.13.0"></script>
+<script src="./js/data/balance-0110.js?v=0.13.0"></script>
+<script src="./js/data/items-0120.js?v=0.13.0"></script>
+<script src="./js/net/online.js?v=0.13.0"></script>
+<script src="./js/render/item-models.js?v=0.13.0"></script>
+<script src="./js/render/terrain3d.js?v=0.13.0"></script>
+<script src="./js/render/world3d.js?v=0.13.0"></script>
+<script src="./js/render/spellfx.js?v=0.13.0"></script>
+<script src="./js/render/spellfx-ult.js?v=0.13.0"></script>
+<script src="./js/audio/sound.js?v=0.13.0"></script>
+<script src="./js/render/visual-boost.js?v=0.13.0"></script>
+<script src="./js/ui/menu-scene.js?v=0.13.0"></script>
+<script src="./js/ui/kit.js?v=0.13.0"></script>
+<script src="./js/ui/menu-home.js?v=0.13.0"></script>
+<script src="./js/ui/hud.js?v=0.13.0"></script>
+<script src="./js/ui/shop-panel.js?v=0.13.0"></script>
 <script>
 (() => {
   const picker = document.getElementById('mode-picker');

@@ -3483,6 +3483,23 @@ function updateDamageNumbers(dt){
   }
   dmgNums.length = w;
 }
+/* Надписи с обводкой — дорогая операция (strokeText). Каждая рисуется один раз в маленькую картинку и дальше просто копируется. */
+const LBL = new Map(); let lblScale = 0;
+const lblMeasure = document.createElement('canvas').getContext('2d');
+function drawLabel(str, x, y, font, size, fill, lw){
+  if(!str) return;
+  const sc = Math.max(1, Math.min(2, appliedRenderScale || 1));
+  if(sc !== lblScale || LBL.size > 700){ LBL.clear(); lblScale = sc; }
+  const key = str + '|' + font + '|' + fill + '|' + lw; let c = LBL.get(key);
+  if(!c){
+    lblMeasure.font = font; const w = Math.ceil(lblMeasure.measureText(str).width) + lw*2 + 4, h = Math.ceil(size*1.5) + lw*2;
+    const cv = document.createElement('canvas'); cv.width = Math.ceil(w*sc); cv.height = Math.ceil(h*sc); const g = cv.getContext('2d');
+    g.scale(sc, sc); g.font = font; g.textAlign = 'center'; g.lineJoin = 'round'; g.strokeStyle = 'rgba(0,0,0,0.85)'; g.lineWidth = lw; g.fillStyle = fill;
+    g.strokeText(str, w/2, size*1.1 + lw); g.fillText(str, w/2, size*1.1 + lw);
+    LBL.set(key, c = {cv, w, h, b:size*1.1 + lw});
+  }
+  ctx.drawImage(c.cv, x - c.w/2, y - c.b, c.w, c.h);
+}
 function drawDamageNumbers(){
   if(!dmgNums.length) return;
   ctx.save();
@@ -3495,12 +3512,10 @@ function drawDamageNumbers(){
     const pop = n.t < 0.14 ? 1 + 0.55 * Math.sin(n.t / 0.14 * Math.PI) * (n.crit ? 1.3 : 1) : 1;
     const alpha = k < 0.55 ? 1 : clamp(1 - (k - 0.55) / 0.45, 0, 1);
     ctx.globalAlpha = alpha;
-    ctx.font = 'bold ' + Math.round(n.size * pop) + 'px Segoe UI, Arial';
-    ctx.lineWidth = n.crit ? 4 : 3;
-    ctx.strokeText(n.str, n.x, n.y);
-    ctx.fillStyle = n.color;
-    ctx.fillText(n.str, n.x, n.y);
-    if(n.crit){ ctx.globalAlpha = alpha * 0.35; ctx.fillStyle = '#fff6b0'; ctx.fillText(n.str, n.x, n.y - 1); }
+    /* размер «прыгает» масштабом картинки, а не новой отрисовкой шрифта */
+    const fs = Math.round(n.size), k2 = pop;
+    if(k2 === 1) drawLabel(n.str, n.x, n.y, 'bold ' + fs + 'px Segoe UI, Arial', fs, n.color, n.crit ? 4 : 3);
+    else { ctx.save(); ctx.translate(n.x, n.y); ctx.scale(k2, k2); drawLabel(n.str, 0, 0, 'bold ' + fs + 'px Segoe UI, Arial', fs, n.color, n.crit ? 4 : 3); ctx.restore(); }
   }
   ctx.restore();
 }
@@ -3567,7 +3582,7 @@ function virsudiBubbleTick(h,dt){
   spawnVirsudiBubbles(h, h.moving ? 2 : 1, !!h.moving);
 }
 function spawnGrassBend(x,y,angle){
-  if(perfLite()) return;
+  if(perfLite() || (window.Terrain3D && Terrain3D.on)) return;   /* старые нарисованные травинки: на новой земле своя трава */
   if(grassBends.length > 260) grassBends.splice(0, grassBends.length - 260);
   grassBends.push({
     x, y, angle: angle + rnd(-0.3,0.3),
@@ -4314,10 +4329,10 @@ function performInventoryItemActivation(hero, index){
   }
   if(item.id === 'bkb'){
     if(item.cooldown > 0){ flashMsg(hero, 'БКБ на КД ' + Math.ceil(item.cooldown) + 'с'); return false; }
-    item.activeTimer = 10;
-    item.cooldown = 25; /* 0.10.6: было 50 */
+    item.activeTimer = SHOP_ITEMS.bkb.activeDuration || 10;
+    item.cooldown = SHOP_ITEMS.bkb.cooldown || 25;
     hero.stunTimer = 0;
-    hero.bkbActive = 10;
+    hero.bkbActive = SHOP_ITEMS.bkb.activeDuration || 10;
     addText(hero.x, hero.y - 56, 'БКБ АКТИВИРОВАН', '#f0c36a', 1.0, 16);
     fxRing(hero.x, hero.y, 100, '#f0c36a', 0.6);
     return true;
@@ -4657,7 +4672,7 @@ function performInventoryItemActivation(hero, index){
   }
   if(item.id === 'mantledSteel'){
     if(item.cooldown > 0){ flashMsg(hero, 'Мантированная сталь на КД ' + Math.ceil(item.cooldown) + 'с'); return false; }
-    item.cooldown = 14;
+    item.cooldown = SHOP_ITEMS.mantledSteel.cooldown || 14;
     spawnSteelCopies(hero);
     return true;
   }
@@ -9741,7 +9756,7 @@ class Hero extends Unit {
       this.hp += heal;
       this.timurPillow = Math.max(0, this.timurPillow - dt);
     }
-    const manaBoost = Math.max(this.inventory.some(i => i && i.id === 'manaTome') ? 1.10 : 1, heroHasItem(this,'archmageRobe') ? 1 + SHOP_ITEMS.archmageRobe.manaRegen : 1);
+    const manaBoost = Math.max(this.inventory.some(i => i && i.id === 'manaTome') ? 1 + SHOP_ITEMS.manaTome.manaRegen : 1, heroHasItem(this,'archmageRobe') ? 1 + SHOP_ITEMS.archmageRobe.manaRegen : 1);
     const refresherMp = (heroHasItem(this,'refresherOrb') ? SHOP_ITEMS.refresherOrb.mpRegen : 0) + (heroHasItem(this,'octarineCore') ? SHOP_ITEMS.octarineCore.mpRegen : 0);
     const virsudiStatDrain=this.buffs.reduce((sum,b)=>sum+(b.type==='virsudiAttrLoss'?b.val:0),0);
     this.mp = Math.min(this.maxMp, this.mp + Math.max(0,this.mpRegen+refresherMp-virsudiStatDrain*0.1) * manaBoost * dt);
@@ -14843,6 +14858,7 @@ function drawStatusFx(u){
 }
 
 /* 0.11.0: картинка юнита — из атласа видеокарты (js/render/gl-models.js), без неё — прежние спрайты */
+const NO_SPR = {none:true, ax:0, ay:0};
 function drawSpr3D(s, x, y){
   if(s.gl){ ctx.drawImage(s.canvas, s.sx, s.sy, s.sw, s.sh, x, y, s.w, s.h); return; }
   ctx.drawImage(s.canvas, x, y, s.w, s.h);
@@ -15074,11 +15090,13 @@ function drawUnit(u){
     if(hero3dSpr){
       const footY = u.radius*0.7;
       // 0.8.7: мягкая тень под ногами — боец «стоит» на земле, а не парит
+      if(!gpu3d){                                          /* у GPU-моделей своя тень */
       const sg1 = ctx.createRadialGradient(0, footY, 1, 0, footY, u.radius*1.05);
       sg1.addColorStop(0,'rgba(8,10,6,0.38)'); sg1.addColorStop(1,'rgba(8,10,6,0)');
       ctx.save(); ctx.fillStyle = sg1;
       ctx.beginPath(); ctx.ellipse(0, footY, u.radius*1.05, u.radius*0.52, 0, 0, Math.PI*2); ctx.fill();
       ctx.restore();
+      }
       // кольцо команды под ногами
       ctx.save();
       ctx.strokeStyle = col; ctx.globalAlpha = 0.85; ctx.lineWidth = 2.5;
@@ -15193,6 +15211,15 @@ function drawUnit(u){
       ctx.beginPath(); ctx.ellipse(0,footY,u.radius*1.1,u.radius*0.55,0,0,Math.PI*2); ctx.stroke(); ctx.restore();
       drawSpr3D(hero3dSpr, -hero3dSpr.ax, -hero3dSpr.ay);
     }
+  }
+  /* 0.11.1: голем, тотем лечения, стальная копия и электрический след — тоже 3D-модели вместо кружков */
+  if(!hero3dSpr && gpu3d && u.type === 'summon' && !portraitRenderMode && (u.summonKind==='iceGolem' || u.summonKind==='healingWard' || u.summonKind==='steelCopy' || u.summonKind==='electricRemnant')){
+    const sc = u.summonKind==='healingWard' ? '#8dff9d' : u.summonKind==='steelCopy' ? '#cfe0f0' : '#7fe4ff', footY = u.radius*0.7, el = u.summonKind==='electricRemnant';
+    ctx.save(); ctx.strokeStyle = sc; ctx.globalAlpha = 0.55 + 0.2*Math.sin(gameTime*5+u.x); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, footY, u.radius*1.05, u.radius*0.52, 0, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+    hero3dSpr = World3D.unit(u);
+    if(hero3dSpr){ ctx.save(); if(el) ctx.globalAlpha = 0.5 + 0.18*Math.sin(gameTime*9); drawSpr3D(hero3dSpr, -hero3dSpr.ax, footY - hero3dSpr.ay); ctx.restore(); if(el && Math.random()<.08 && window.SpellFX) SpellFX.E.sparks(u.x, u.y-20, '#7fe4ff', 2, 120); }
+    else hero3dSpr = NO_SPR;                              /* модель ещё собирается в фоне — пару кадров просто кольцо */
   }
   /* 0.8.6: боевой дрон Мо3ги — настоящая 3D-модель FPV-дрона с боеприпасом (вместо плоского значка) */
   if(!hero3dSpr && u.type === 'summon' && u.summonKind === 'mo3giDrone' && !portraitRenderMode && window.Hero3D && Hero3D.battleSprite){
@@ -16605,13 +16632,13 @@ function drawUnit(u){
 
   if(!hero3dSpr) drawUnitWeapon(u);
   if(u.type === 'creep' && u.creepKind && u.creepKind !== 'melee' && u.creepKind !== 'ranged') drawCreepKindMark(u);
-  if(u.hitFlash > 0){
+  if(u.hitFlash > 0 && !gpu3d){
     ctx.globalAlpha = u.hitFlash*4;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath(); ctx.arc(0,0,u.radius+3,0,Math.PI*2); ctx.fill();
     ctx.globalAlpha = 1;
   }
-  if(u.slowT > 0 && u.type === 'hero'){
+  if(u.slowT > 0 && u.type === 'hero' && !gpu3d){
     ctx.strokeStyle = 'rgba(120,200,255,0.8)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(0,0,u.radius+6,0,Math.PI*2); ctx.stroke();
   }
@@ -16623,7 +16650,7 @@ function drawUnit(u){
     }
     ctx.strokeStyle = 'rgba(255,104,45,0.9)'; ctx.lineWidth = 3;
     ctx.shadowColor = '#ff5a24'; ctx.shadowBlur = 14;
-    ctx.beginPath(); ctx.arc(0,0,u.radius+8+Math.sin(gameTime*12)*2,0,Math.PI*2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0,u.radius*0.7,u.radius+8+Math.sin(gameTime*12)*2,(u.radius+8)*0.52,0,0,Math.PI*2); ctx.stroke();
     ctx.shadowBlur = 0;
   }
   if(u.buffs && u.buffs.some(buff => buff.type === 'yosypPoison')){
@@ -16641,7 +16668,7 @@ function drawUnit(u){
     }
     ctx.restore();
   }
-  if(FX_3D && !perfLite() && (u.type==='hero'||u.type==='neutral'||u.type==='creep'||u.type==='tower'||u.type==='ancient')) draw3DLighting(u);
+  if(FX_3D && !gpu3d && !perfLite() && (u.type==='hero'||u.type==='neutral'||u.type==='creep'||u.type==='tower'||u.type==='ancient')) draw3DLighting(u);
   ctx.restore();
   try { drawStatusFx(u); } catch(err) {}
   const kittyItem = u.inventory && u.inventory.find(i => i && i.id === 'dianaKitty');
@@ -16690,23 +16717,10 @@ function drawUnit(u){
     const vsLift = unitLabelLift(u);
     const lsrc = heroLikeSrc(u);
     ctx.save();
-    ctx.textAlign='center'; ctx.font='bold 12px Segoe UI, Arial';
-    ctx.fillStyle=u.team===0 ? '#a8ffb0' : '#ffb0a8';
-    ctx.strokeStyle='rgba(0,0,0,0.85)'; ctx.lineWidth=3;
-    ctx.strokeText('Ур. ' + lsrc.level, u.x, u.y - u.radius - 38 - vsLift);
-    ctx.fillText('Ур. ' + lsrc.level, u.x, u.y - u.radius - 38 - vsLift);
-    ctx.font='bold 10px Segoe UI, Arial';
-    ctx.fillStyle='rgba(255,239,184,0.9)';
-    const roleLabel = gameTime >= MID_PUSH_TIME && lsrc.midPushAssignment ? 'МИД • PUSH' : LANE_NAMES[lsrc.assignedLane || 0];
-    ctx.strokeText(roleLabel, u.x, u.y - u.radius - 50 - vsLift);
-    ctx.fillText(roleLabel, u.x, u.y - u.radius - 50 - vsLift);
-    // 0.8.2: имя бойца над всеми героями (над подписью линии)
-    ctx.font='bold 13px Georgia, serif';
-    ctx.fillStyle=u.team===0 ? '#e6ffe9' : '#ffe3df';
-    ctx.lineWidth=3.5;
-    const nameLabel=(heroLikeDef(u) && heroLikeDef(u).name) || '';
-    ctx.strokeText(nameLabel, u.x, u.y - u.radius - 63 - vsLift);
-    ctx.fillText(nameLabel, u.x, u.y - u.radius - 63 - vsLift);
+    const ally = u.team===0, lx = u.x, ly = u.y - u.radius - vsLift;
+    drawLabel('Ур. ' + lsrc.level, lx, ly - 38, 'bold 12px Segoe UI, Arial', 12, ally ? '#a8ffb0' : '#ffb0a8', 3);
+    drawLabel(gameTime >= MID_PUSH_TIME && lsrc.midPushAssignment ? 'МИД • PUSH' : LANE_NAMES[lsrc.assignedLane || 0], lx, ly - 50, 'bold 10px Segoe UI, Arial', 10, 'rgba(255,239,184,0.9)', 3);
+    drawLabel((heroLikeDef(u) && heroLikeDef(u).name) || '', lx, ly - 63, 'bold 13px Georgia, serif', 13, ally ? '#e6ffe9' : '#ffe3df', 3.5);
     ctx.restore();
   }
   if(u.type === 'hero' && u.def.id === 'juvsyut' && !portraitRenderMode) drawJuvsyutDevourBadge(u);
@@ -16864,7 +16878,7 @@ function drawAmbientWorldInner(q){
   /* Покачивание травы: редкие пучки, цвет по стороне карты */
   { const g=96, gx0=Math.floor(x0/g), gx1=Math.ceil(x1/g), gy0=Math.floor(y0/g), gy1=Math.ceil(y1/g);
     ctx.lineWidth=1.4; ctx.lineCap='round';
-    const dens=0.16*q;
+    const dens=window.Terrain3D && Terrain3D.on ? -1 : 0.16*q;
     for(let gx=gx0;gx<=gx1;gx++) for(let gy=gy0;gy<=gy1;gy++){
       const h=ambHash(gx,gy); if(h>dens) continue;
       const px=gx*g+ambHash(gy,gx)*g, py=gy*g+ambHash(gx+3,gy+3)*g;
@@ -17484,9 +17498,10 @@ function drawWorldObjects(){
       for(let i=0;i<ticks;i++){
         const an = i*Math.PI*2/ticks, long = i%4===0;
         const r1 = R-(long?16:9), r2 = R-3;
-        ctx.lineWidth = long?2.2:1.2;
-        ctx.beginPath(); ctx.moveTo(Math.cos(an)*r1,Math.sin(an)*r1); ctx.lineTo(Math.cos(an)*r2,Math.sin(an)*r2); ctx.stroke();
+        if(i === 0) ctx.beginPath();
+        ctx.moveTo(Math.cos(an)*r1,Math.sin(an)*r1); ctx.lineTo(Math.cos(an)*r2,Math.sin(an)*r2);
       }
+      ctx.lineWidth = 1.5; ctx.stroke();                  /* одна обводка на все засечки вместо десятков */
       ctx.restore();
       /* внутреннее рунное кольцо — обратное вращение, дуги и треугольники */
       const rr = R*0.8;
@@ -17699,17 +17714,10 @@ function drawWorldObjects(){
   for(const t of texts){
     if(!isWorldPointVisible(t.x,t.y,120)) continue;
     const a = 1-t.t/t.life;
-    ctx.save();
     ctx.globalAlpha = clamp(a,0,1);
-    ctx.font = 'bold ' + t.size + 'px Segoe UI, Arial';
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-    ctx.strokeText(t.str, t.x, t.y);
-    ctx.fillStyle = t.color;
-    ctx.fillText(t.str, t.x, t.y);
-    ctx.restore();
+    drawLabel(t.str, t.x, t.y, 'bold ' + Math.round(t.size) + 'px Segoe UI, Arial', Math.round(t.size), t.color, 3);
   }
+  ctx.globalAlpha = 1;
   drawDamageNumbers();
 }
 
@@ -19051,6 +19059,7 @@ function drawShop(){
   ctx.fillText(shopOpen?'ЗАКРЫТЬ':'МАГАЗИН',button.x+button.w-10,button.y+button.h/2+4);
   }
   if(!shopOpen){ ctx.restore(); return; }
+  if(window.Shop13 && Shop13.draw(h)){ ctx.restore(); return; }   /* 0.13.0: js/ui/shop-panel.js */
 
   const L = shopLayout();
   const {r} = L;
@@ -19832,6 +19841,7 @@ function drawSpectatorUi(h){
 
 function drawHUD(){
   if(!playerHero) return;
+  if(window.HUD13 && HUD13.draw(playerHero)) return;   /* 0.13.0: новый худ — js/ui/hud.js */
   const h = playerHero;
 
   drawMatchHeroStrip();
@@ -22795,6 +22805,8 @@ function drawDotaSenseHome(){
 
   /* ---------- НОВОСТИ (вместо списка друзей) ---------- */
   const news=[
+    {tag:'0.12.0',title:'Новый Шадоу и ещё пять бойцов заново',art:'hero',hero:'Шадоу',action:'changelog',kind:'обновление'},
+    {tag:'0.12.0',title:'Баланс предметов и 3D-иконки',art:'item',itemId:'kingSlayer',action:'store',kind:'магазин'},
     {tag:'0.11.0',title:'Новая графика, карта и модели бойцов',art:'hero',hero:'Шадоу',action:'changelog',kind:'обновление'},
     {tag:'0.11.0',title:'Онлайн переписан: возврат в матч и игра по коду лобби',art:'hero',hero:'Сасыч',action:'changelog',kind:'онлайн'},
     {tag:'0.9.9.7',title:'Скины в 4 раза дешевле + новый предмет',art:'hero',hero:'Ригина',action:'store',kind:'магазин'},
@@ -23109,7 +23121,7 @@ function drawMenu(){
   prematchTime=0; resultAnnounced=false; firstBloodDone=false;
   const onlineEntry=onlineEntryElement;
   const showOnlineEntry=menuStage==='home'&&!menuWide()&&!settingsOpen&&!storeOpen&&!changelogOpen;
-  const dsHomeClass=gameState==='menu'&&menuStage==='home'&&menuWide();
+  const dsHomeClass=gameState==='menu'&&menuStage!=='draft'&&menuWide();
   if(document.body.classList.contains('ds-home')!==dsHomeClass) document.body.classList.toggle('ds-home',dsHomeClass);
   if(document.body.classList.contains('store-open')!==storeOpen) document.body.classList.toggle('store-open',storeOpen);   /* 0.9.9.3: прячем HTML-плашки над магазином */
   const hideOnlineEntry=!showOnlineEntry;
@@ -24392,6 +24404,8 @@ function loop(now){
                         [{id:'mon_golem', skinId:'t2', color:'#ffffff'}, 24], [{id:'mon_imp', skinId:'t2r', color:'#ffffff'}, 21]);
           if(heroes.some(h => h.def && h.def.id === 'mo3gi')) for(const sk of ['t0','t1']) warmList.push([{id:'mon_drone', skinId:sk, color:'#ffffff'}, 22]);
           if(heroes.some(h => h.def && h.def.id === 'mo3gi' && baseSkin(h.skinId) === 'mo3giArcana')) for(const sk of ['t0','t1']) warmList.push([{id:'mon_drone_brain', skinId:sk, color:'#ffffff'}, 22]);
+          if(heroes.some(h => h.def && h.def.id === 'golly')) for(const sk of ['t0','t1']) warmList.push([{id:'mon_icegolem', skinId:sk, color:'#8eeaff'}, 25]);
+          if(heroes.some(h => h.def && h.def.id === 'juggernaut')) for(const sk of ['t0','t1']) warmList.push([{id:'mon_healward', skinId:sk, color:'#59f08c'}, 20]);
           if(heroes.some(h => h.def && h.def.id === 'sensed')) for(const sk of ['t0','t1']) warmList.push([{id:'sense_robot', skinId:sk, color:'#ffb347'}, 26]);
           Hero3D.prewarm(warmList);
         } catch(err) {}

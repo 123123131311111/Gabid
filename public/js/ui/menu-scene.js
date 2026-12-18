@@ -9,12 +9,12 @@ if(!window.GLModels || !window.Terrain3D) return;
 const TAU = Math.PI*2, sin = Math.sin, cos = Math.cos, mk = (w,h) => { const c = document.createElement('canvas'); c.width = Math.max(1,w|0); c.height = Math.max(1,h|0); return c; };
 const ok = () => GLModels.ok && Terrain3D.ok, rng = s => () => { s = (Math.imul(s,1664525)+1013904223)>>>0; return s/4294967296; };
 /* ---------- 3D-портреты ---------- */
-const HEAD = {earthshaker:[1.5,1.15],sasych:[1.72,1],virsudi:[1.72,1.05],chip:[2.12,.9],shadow:[1.95,1.15],vyselki:[2.3,1.2],juvsyut:[1.95,1],sniper:[1.78,.9],vaspassir:[1.82,1],savely:[1.95,1.05],ilya:[1.98,1.05],prok:[1.98,1.05]}, ICON = new Map();
+const HEAD = {earthshaker:[1.5,1.15],sasych:[1.95,1.02],virsudi:[1.9,1.08],chip:[2.2,1.05],shadow:[2.05,1.15],vyselki:[1.72,1.02],juvsyut:[1.62,.95],sniper:[2.0,.95],vaspassir:[2.1,1.05],savely:[1.72,1.0],ilya:[1.8,1.0],prok:[1.86,1.0],malit:[1.98,.95]}, ICON = new Map();
 function bust(def,size,w,h){
   w = w||size; h = h||size; const key = def.id+'|'+(def.skinId||'')+'|'+w+'x'+h; let c = ICON.get(key); if(c) return c; if(ICON.size > 260) ICON.clear();
-  const k = Math.min(2,Math.max(1.5,window.devicePixelRatio||1)), W = Math.round(w*k), Hh = Math.round(h*k), [hy,z] = HEAD[def.id]||[1.96,.92]; c = mk(W,Hh); const g = c.getContext('2d'), c1 = def.color||'#334', c2 = def.color2||'#fff';
+  const k = Math.min(2,Math.max(1.5,window.devicePixelRatio||1)), W = Math.round(w*k), Hh = Math.round(h*k), [hy,z] = HEAD[def.id]||[2.08,.95]; c = mk(W,Hh); const g = c.getContext('2d'), c1 = def.color||'#334', c2 = def.color2||'#fff';
   let q = g.createLinearGradient(0,0,0,Hh); q.addColorStop(0,'#0b0910'); q.addColorStop(1,'#1a1218'); g.fillStyle = q; g.fillRect(0,0,W,Hh); q = g.createRadialGradient(W*.5,Hh*.42,2,W*.5,Hh*.42,W*.75); q.addColorStop(0,c2+'99'); q.addColorStop(.4,c1+'77'); q.addColorStop(1,'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(0,0,W,Hh);
-  const f = Math.max(W,Hh)*.60/z*9; const img = GLModels.render({id:def.id,skinId:def.skinId,color:def.color,color2:def.color2},{W,H:Hh,yaw:.42,pitch:.1,t:.35,pose:{kind:'idle'},f,cx:W*.5,cy:Hh*.46+(hy-1.3)*f/9,det:1,exp:.95,rimK:1.7}); g.drawImage(img,0,0,W,Hh,0,0,W,Hh); if(img.close) img.close();
+  const f = Math.min(Math.max(W,Hh),Hh*1.45)*.60/z*9; const img = GLModels.render({id:def.id,skinId:def.skinId,color:def.color,color2:def.color2},{W,H:Hh,yaw:.42,pitch:.1,t:.35,pose:{kind:'idle'},f,cx:W*.5,cy:Hh*.46+(hy-1.3)*f/9,det:1,exp:.95,rimK:1.7}); g.drawImage(img,0,0,W,Hh,0,0,W,Hh); if(img.close) img.close();
   q = g.createLinearGradient(0,Hh*.55,0,Hh); q.addColorStop(0,'rgba(0,0,0,0)'); q.addColorStop(1,'rgba(4,2,6,.72)'); g.fillStyle = q; g.fillRect(0,0,W,Hh); ICON.set(key,c); return c;
 }
 window.HeroIcon = bust;
@@ -44,8 +44,8 @@ function layers(kind,w,h,k){
 }
 const SC = {}; function scene(kind,w,h){ const key = w+'x'+h, s = SC[kind]; if(s && s.key===key) return s; const k = Math.min(1,1500/w)*(GLModels.soft?.75:1)*Math.min(1.35,window.devicePixelRatio||1); return SC[kind] = Object.assign({key},layers(kind,w,h,k)); }
 /* ---------- герой меню ---------- */
-const HM = {i:-1, t:-99, bmp:null, st:0}; const SIZE = {shadow:.66, vyselki:.85}; const SHOW = ['exileKnight','pyro','shadow','juggernaut','mageHunter','golly','dawnMaiden','psih','earthshaker','warlord','grisha','virsudi'];
-function menuHero(now){ const fav = typeof favoriteHeroId!=='undefined'&&favoriteHeroId&&HERO_DEFS.find(d => d.id===favoriteHeroId); if(fav){ HM.def = menuHeroDef(fav); HM.k = 1; return; } if(now-HM.t > 14){ HM.t = now; HM.i = HM.i<0?0:(HM.i+1)%SHOW.length; HM.next = HERO_DEFS.find(d => d.id===SHOW[HM.i]); } HM.def = HM.next; HM.k = Math.min(1,(now-HM.t)/.8,(HM.t+14-now)/.5); }
+const HM = {i:-1, t:-99, bmp:null, st:0}; const SIZE = {shadow:.84, vyselki:1, pyro:.9, warlord:.84, golly:.9, juggernaut:.84, psih:.92, virsudi:.88, earthshaker:.9}; const SHOW = ['exileKnight','pyro','shadow','juggernaut','mageHunter','golly','dawnMaiden','psih','earthshaker','warlord','grisha','virsudi'];
+function menuHero(now){ if(HM.pick){ if(now < HM.until){ HM.def = menuHeroDef(HERO_DEFS.find(d => d.id===HM.pick)); HM.k = Math.min(1,(now-HM.pt)/.35); return; } HM.pick = null; HM.t = now; } const fav = typeof favoriteHeroId!=='undefined'&&favoriteHeroId&&HERO_DEFS.find(d => d.id===favoriteHeroId); if(fav){ HM.def = menuHeroDef(fav); HM.k = 1; return; } if(now-HM.t > 14){ HM.t = now; HM.i = HM.i<0?0:(HM.i+1)%SHOW.length; HM.next = HERO_DEFS.find(d => d.id===SHOW[HM.i]); } HM.def = HM.next; HM.k = Math.min(1,(now-HM.t)/.8,(HM.t+14-now)/.5); }
 function drawHero(cx,gy,H,now,dim){
   menuHero(now); const d = HM.def; if(!d) return; const dpr = Math.min(1.5,appliedRenderScale||1), q = GLModels.soft?.8:dpr, W = Math.round(H*1.25*q), Hh = Math.round(H*1.12*q);
   const every = GLModels.soft?3:1; HM.n = (HM.n||0)+1;
@@ -63,7 +63,7 @@ function backdrop(now,kind,o){
   if(perfLevel < 3){ ctx.globalCompositeOperation = 'lighter'; const c1 = SpellFX.tint('glow',kind==='dire'?'#ff6a24':'#7fe8e0'), c2 = SpellFX.tint('glow',kind==='dire'?'#ffc060':'#e8fff0'), n = perfLevel<2?44:20; for(let i=0;i<n;i++){ const h0 = (i*.618)%1, h1 = (i*.381+.2)%1, ph = (now*(.03+h0*.05)+h1)%1, x = w*((i*.754877)%1)+sin(now*(.5+h0)+i)*26+px*40*h0, y = h*(1.04-ph*1.1), r = 2.2+h1*5; ctx.globalAlpha = sin(ph*Math.PI)*(.45+.5*h0); ctx.drawImage(i%4?c1:c2,x-r*2,y-r*2,r*4,r*4); } }
   ctx.restore();
 }
-const clean0 = dsCleanBackdrop; dsCleanBackdrop = function(now){ if(!ok()) return clean0.apply(this,arguments); dsThemeTick(now); backdrop(now,'dire',{hero:true,x:VW*.5,y:VH*.935,h:VH*.80}); };
+const clean0 = dsCleanBackdrop; dsCleanBackdrop = function(now){ if(!ok()) return clean0.apply(this,arguments); dsThemeTick(now); backdrop(now,'dire',{hero:true,x:VW*.5,y:VH*(window.MENU_HERO_Y||.935),h:VH*(window.MENU_HERO_H||.80)}); };
 const wideDim = (a) => { ctx.fillStyle = `rgba(5,3,7,${a})`; ctx.fillRect(0,0,VW,VH); };
 const gen0 = drawMenuGenericBackdrop; drawMenuGenericBackdrop = function(now){ if(!ok()) return gen0.apply(this,arguments); backdrop(now,'dire',{}); wideDim(.58); };
 const mode0 = drawModeBackdrop; drawModeBackdrop = function(now){ if(!ok()) return mode0.apply(this,arguments); backdrop(now,'dire',{}); wideDim(.46); };
@@ -73,5 +73,5 @@ const draft0 = drawDraftBackdrop; drawDraftBackdrop = function(now){ if(!ok()) r
 const ll0 = lineupLayers; lineupLayers = function(side){ if(!ok()) return ll0.apply(this,arguments); const key = side+'|3d|'+VW+'x'+VH, c = lineupBgCache[side]; if(c && c.key===key) return c; const LW = Math.round(VW*1.25), LH = Math.round(VH*1.1), q = layers(side?'dire':'radiant',LW,LH,Math.max(.6,Math.min(1,appliedRenderScale*.8))); const mid = mk(q.mid.width,q.mid.height), g = mid.getContext('2d'); g.drawImage(q.mid,0,0); g.drawImage(q.ground,0,0); return lineupBgCache[side] = {key,far:q.sky,mid,near:q.near,LW,LH}; };
 /* прогрев под загрузочным экраном: в меню сразу плавно */
 window.addEventListener('load',() => setTimeout(() => { try { if(ok()){ Terrain3D.warm(); scene('dire',VW,VH); } } catch(e){ console.warn('menu warm',e); } },50));
-window.MenuScene = {backdrop,bust,scene};
+window.MenuScene = {backdrop,bust,scene,hero:HM};
 })();

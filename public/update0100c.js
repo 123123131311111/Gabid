@@ -345,7 +345,8 @@ function drawEditor(def){
 /* ---------- кнопка в профиле героя и перехват ввода ---------- */
 function btnRect(){
   const g = menuGuideBtnRect();
-  const r = {x: g.x - 392, y: g.y, w: 190, h: g.h};
+  const r = {x: g.x - 322, y: g.y, w: 118, h: g.h};
+  if(VW < 1200) return {x: g.x + g.w - 118, y: g.y - g.h - 8, w: 118, h: g.h};
   if(r.x < 12) return {x: g.x - 196, y: g.y + g.h + 8, w: 190, h: g.h};
   return r;
 }
