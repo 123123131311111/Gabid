@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>DotaSense 3 — HTML5 • DOTA 4v4 / Онлайн 3v3 • 0.9.9.0.1</title>
+<title>DotaSense 3 — HTML5 • DOTA 4v4 / Онлайн 3v3 • 0.11.0</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Forum&family=Philosopher:wght@700&family=Rubik:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="./style.css?v=0.10.0">
-<link rel="stylesheet" href="./premium.css?v=0.10.0">
-<link rel="stylesheet" href="./quests.css?v=0.10.3">
-<link rel="stylesheet" href="./profile.css?v=0.10.3.9">
-<link rel="stylesheet" href="./ui-polish.css?v=0.10.6">
+<link rel="stylesheet" href="./style.css?v=0.11.0">
+<link rel="stylesheet" href="./premium.css?v=0.11.0">
+<link rel="stylesheet" href="./quests.css?v=0.11.0">
+<link rel="stylesheet" href="./profile.css?v=0.11.0">
+<link rel="stylesheet" href="./ui-polish.css?v=0.11.0">
 </head>
 <body>
 <div id="boot-loader" aria-live="polite" aria-label="Загрузка игры">
@@ -39,7 +39,7 @@
     <div class="boot-bar"><span id="boot-fill"></span></div>
     <div class="boot-row"><span id="boot-tip" class="boot-text">Загрузка мира...</span><span id="boot-pct">0%</span></div>
   </div>
-  <div class="boot-version">ВЕРСИЯ 0.9.9.0.1</div>
+  <div class="boot-version">ВЕРСИЯ 0.11.0</div>
 </div>
 <div id="topbar">
   <button id="online-entry" type="button">ОНЛАЙН 3 НА 3</button>
@@ -107,6 +107,7 @@
     <div class="mode-actions" id="lobby-entry-actions">
       <button type="button" id="online-button">Найти игроков</button>
       <button type="button" id="lobby-create">Создать лобби</button>
+      <input id="lobby-code" type="text" maxlength="6" placeholder="Код лобби друга" autocomplete="off" spellcheck="false" style="text-transform:uppercase;text-align:center;letter-spacing:.12em;padding:10px;width:170px">
     </div>
     <div id="lobby-view" hidden>
       <div class="lobby-head"><b id="lobby-name">Лобби</b><span id="lobby-leader"></span></div>
@@ -201,71 +202,80 @@
     <div class="acc-error" id="acc-error" role="alert"></div>
   </div>
 </section>
-<script src="./js/core/net-config.js?v=0.10.8"></script>
-<script src="./js/core/shadow-guard.js?v=0.10.8.2"></script>
-<script src="./js/core/engine.js?v=0.10.8"></script>
-<script src="./hero3d.js?v=0.10.9"></script>
-<script src="./js/data/hero-guides.js?v=0.10.6.9"></script>
-<script src="./js/data/changelog.js?v=0.10.9"></script>
-<script src="./js/data/ui-content.js?v=0.10.6"></script>
-<script src="./js/data/graphics-settings.js?v=0.10.0"></script>
-<script src="./js/render/map-textures.js?v=0.9.8.2"></script>
-<script src="./js/render/rune-visuals.js?v=0.9.8.3"></script>
-<script src="./js/render/roshan-visuals.js?v=0.9.8.4"></script>
-<script src="./js/ui/account-display.js?v=0.10.0"></script>
-<script src="./js/ui/avatars.js?v=0.10.0"></script>
-<script src="./js/ui/career-panel.js?v=0.10.0"></script>
-<script src="./js/ui/leaderboard-ui.js?v=0.10.0"></script>
-<script src="./js/ui/account-modal.js?v=0.10.0"></script>
-<script src="./js/ui/store-ui.js?v=0.10.0"></script>
-<script src="./skill-icons.js?v=0.10.6.9"></script>
-<script src="./game.js?v=0.10.8.2"></script>
-<script src="./demon3d.js?v=0.10.0"></script>
-<script src="./update973.js?v=0.9.8.1"></script>
-<script src="./update974.js?v=0.10.1.5"></script>
-<script src="./update979.js?v=0.10.0"></script>
-<script src="./update9791.js?v=0.10.6"></script>
-<script src="./update9901.js?v=0.10.1.5"></script>
-<script src="./update9902.js?v=0.10.0"></script>
-<script src="./update9904.js?v=0.10.0"></script>
-<script src="./update9905.js?v=0.10.0"></script>
-<script src="./update9907.js?v=0.10.3"></script>
-<script src="./update0100.js?v=0.10.3.9"></script>
-<script src="./update0100b.js?v=0.10.3.9"></script>
-<script src="./update0100c.js?v=0.10.0e"></script>
-<script src="./update0100d.js?v=0.10.7.0"></script>
-<script src="./update0100e.js?v=0.10.0e"></script>
-<script src="./update0100f.js?v=0.10.0f"></script>
-<script src="./update01005.js?v=0.10.8.1"></script>
-<script src="./update01007.js?v=0.10.0.7"></script>
-<script src="./update0101.js?v=0.10.1"></script>
-<script src="./update01015.js?v=0.10.1.5"></script>
-<script src="./update0102.js?v=0.10.2"></script>
-<script src="./update01021.js?v=0.10.3.5"></script>
-<script src="./update0103.js?v=0.10.3"></script>
-<script src="./update01031.js?v=0.10.3.1"></script>
-<script src="./update01035.js?v=0.10.3.5"></script>
-<script src="./update01039.js?v=0.10.3.9"></script>
-<script src="./update0104.js?v=0.10.4"></script>
-<script src="./update01041.js?v=0.10.4.1"></script>
-<script src="./update01042.js?v=0.10.4.2"></script>
-<script src="./update01045.js?v=0.10.4.5"></script>
-<script src="./update0105.js?v=0.10.5"></script>
-<script src="./update01051.js?v=0.10.5.1"></script>
-<script src="./update01052.js?v=0.10.5.2"></script>
-<script src="./update01053.js?v=0.10.8"></script>
-<script src="./update01054.js?v=0.10.5.4"></script>
-<script src="./update01055.js?v=0.10.5.5"></script>
-<script src="./update01062.js?v=0.10.6.2"></script>
-<script src="./update01063.js?v=0.10.6.3"></script>
-<script src="./update01064.js?v=0.10.6.8"></script>
-<script src="./update01068.js?v=0.10.6.8"></script>
-<script src="./update01069.js?v=0.10.6.9"></script>
-<script src="./js/data/balance-0108.js?v=0.10.8"></script>
-<script src="./js/render/barracks-model.js?v=0.10.8.2"></script>
-<script src="./js/render/visual-boost.js?v=0.10.9"></script>
-<script src="./js/render/menu-demon-async.js?v=0.10.8.1"></script>
-<script src="./js/core/perf-late.js?v=0.10.8.2"></script>
+<script src="./js/core/net-config.js?v=0.11.0"></script>
+<script src="./js/data/map-layout.js?v=0.11.0"></script>
+<script src="./js/core/engine.js?v=0.11.0"></script>
+<script src="./hero3d.js?v=0.11.0"></script>
+<script src="./heroes-v2.js?v=0.11.0"></script>
+<script src="./heroes-v2-cast.js?v=0.11.0"></script>
+<script src="./js/render/world-models.js?v=0.11.0"></script>
+<script src="./js/render/gl-models.js?v=0.11.0"></script>
+<script src="./js/data/hero-guides.js?v=0.11.0"></script>
+<script src="./js/data/changelog.js?v=0.11.0"></script>
+<script src="./js/data/ui-content.js?v=0.11.0"></script>
+<script src="./js/data/graphics-settings.js?v=0.11.0"></script>
+<script src="./js/render/map-textures.js?v=0.11.0"></script>
+<script src="./js/render/rune-visuals.js?v=0.11.0"></script>
+<script src="./js/render/roshan-visuals.js?v=0.11.0"></script>
+<script src="./js/ui/account-display.js?v=0.11.0"></script>
+<script src="./js/ui/avatars.js?v=0.11.0"></script>
+<script src="./js/ui/career-panel.js?v=0.11.0"></script>
+<script src="./js/ui/leaderboard-ui.js?v=0.11.0"></script>
+<script src="./js/ui/account-modal.js?v=0.11.0"></script>
+<script src="./js/ui/store-ui.js?v=0.11.0"></script>
+<script src="./skill-icons.js?v=0.11.0"></script>
+<script src="./game.js?v=0.11.0"></script>
+<script src="./demon3d.js?v=0.11.0"></script>
+<script src="./update973.js?v=0.11.0"></script>
+<script src="./update974.js?v=0.11.0"></script>
+<script src="./update979.js?v=0.11.0"></script>
+<script src="./update9791.js?v=0.11.0"></script>
+<script src="./update9901.js?v=0.11.0"></script>
+<script src="./update9902.js?v=0.11.0"></script>
+<script src="./update9904.js?v=0.11.0"></script>
+<script src="./update9905.js?v=0.11.0"></script>
+<script src="./update9907.js?v=0.11.0"></script>
+<script src="./update0100.js?v=0.11.0"></script>
+<script src="./update0100b.js?v=0.11.0"></script>
+<script src="./update0100c.js?v=0.11.0"></script>
+<script src="./update0100d.js?v=0.11.0"></script>
+<script src="./update0100e.js?v=0.11.0"></script>
+<script src="./update0100f.js?v=0.11.0"></script>
+<script src="./update01005.js?v=0.11.0"></script>
+<script src="./update01007.js?v=0.11.0"></script>
+<script src="./update0101.js?v=0.11.0"></script>
+<script src="./update01015.js?v=0.11.0"></script>
+<script src="./update0102.js?v=0.11.0"></script>
+<script src="./update01021.js?v=0.11.0"></script>
+<script src="./update0103.js?v=0.11.0"></script>
+<script src="./update01031.js?v=0.11.0"></script>
+<script src="./update01035.js?v=0.11.0"></script>
+<script src="./update01039.js?v=0.11.0"></script>
+<script src="./update0104.js?v=0.11.0"></script>
+<script src="./update01041.js?v=0.11.0"></script>
+<script src="./update01042.js?v=0.11.0"></script>
+<script src="./update01045.js?v=0.11.0"></script>
+<script src="./update0105.js?v=0.11.0"></script>
+<script src="./update01051.js?v=0.11.0"></script>
+<script src="./update01052.js?v=0.11.0"></script>
+<script src="./update01053.js?v=0.11.0"></script>
+<script src="./update01054.js?v=0.11.0"></script>
+<script src="./update01055.js?v=0.11.0"></script>
+<script src="./update01062.js?v=0.11.0"></script>
+<script src="./update01063.js?v=0.11.0"></script>
+<script src="./update01064.js?v=0.11.0"></script>
+<script src="./update01068.js?v=0.11.0"></script>
+<script src="./update01069.js?v=0.11.0"></script>
+<script src="./js/data/balance-0108.js?v=0.11.0"></script>
+<script src="./js/data/balance-0110.js?v=0.11.0"></script>
+<script src="./js/net/online.js?v=0.11.0"></script>
+<script src="./js/render/terrain3d.js?v=0.11.0"></script>
+<script src="./js/render/world3d.js?v=0.11.0"></script>
+<script src="./js/render/spellfx.js?v=0.11.0"></script>
+<script src="./js/render/spellfx-ult.js?v=0.11.0"></script>
+<script src="./js/audio/sound.js?v=0.11.0"></script>
+<script src="./js/render/visual-boost.js?v=0.11.0"></script>
+<script src="./js/ui/menu-scene.js?v=0.11.0"></script>
 <script>
 (() => {
   const picker = document.getElementById('mode-picker');
@@ -286,18 +296,37 @@
   let socket = window.dsSocket ? window.dsSocket() : (typeof io === 'function' ? io() : null);
   let room = null;
   let started = false;
+  /* Постоянный id игрока: переживает обрыв связи и F5 (своя вкладка — своя сессия) */
+  let myId = null;
+  const readSession = () => { try { return JSON.parse(sessionStorage.getItem('dotasense-session') || 'null'); } catch(err) { return null; } };
+  const saveSession = d => { try { d ? sessionStorage.setItem('dotasense-session', JSON.stringify(d)) : sessionStorage.removeItem('dotasense-session'); } catch(err) {} };
+  function resetLobby(text){
+    document.getElementById('lobby-view').hidden = true;
+    document.getElementById('lobby-entry-actions').hidden = false;
+    document.getElementById('lobby-heading').textContent = 'Онлайн';
+    button.disabled = false; createButton.disabled = false; button.textContent = 'Найти игроков';
+    status.textContent = text || '';
+  }
+  window.addEventListener('net:left', () => { started = false; room = null; myId = null; saveSession(null); resetLobby('Матч окончен. Можно искать следующий.'); });
   let joinRequested = false;
   const onlineCounter = document.getElementById('online-counter');
   function bindSocket(nextSocket){
     nextSocket.on('connect', () => {
-      if(joinRequested){
-        joinRequested = false;
-        emitMatchJoin();
-      } else if(!room && !started){
-        button.disabled = false;
-        button.textContent = 'Найти игроков';
+      const ses = readSession();
+      if(ses && !joinRequested){
+        nextSocket.timeout(6000).emit('resume', {id:ses.id, key:ses.key, live:!!(window.NET && NET.on)}, (err, r) => {
+          if(err) return;                                   /* ответа нет — попробуем при следующем подключении */
+          if(r && r.ok){ myId = ses.id; if(r.started){ started = true; window.dispatchEvent(new CustomEvent('net:resumed', {detail:r})); } return; }
+          saveSession(null); myId = null;
+          if(window.NET && NET.on){ gameState = 'menu'; menuStage = 'home'; }
+          if(room){ room = null; resetLobby('Лобби закрылось, пока не было связи.'); }
+        });
+        return;
       }
+      if(joinRequested){ joinRequested = false; emitMatchJoin(); }
+      else if(!room && !started){ button.disabled = false; button.textContent = 'Найти игроков'; }
     });
+    nextSocket.on('session', d => { myId = d.id; saveSession(d); });
     nextSocket.on('update-online', data => {
       const count = Number.isFinite(data && data.count) ? data.count : null;
       onlineCounter.textContent = count === null ? 'Онлайн: недоступен' : 'Онлайн: ' + count;
@@ -307,7 +336,7 @@
       joinRequested = false;
       onlineCounter.textContent = 'Онлайн: недоступен';
       onlineCounter.dataset.state = 'offline';
-      if(!started) status.textContent = 'Соединение потеряно';
+      if(!started) status.textContent = 'Соединение потеряно. Переподключаемся…';
     });
     nextSocket.on('connect_error', () => {
       joinRequested = false;
@@ -320,19 +349,15 @@
       renderRoom(next);
     });
     nextSocket.on('room:left', data => {
-      room = null; joinRequested = false;
-      document.getElementById('lobby-view').hidden = true;
-      document.getElementById('lobby-entry-actions').hidden = false;
-      document.getElementById('lobby-heading').textContent = 'Онлайн';
-      button.disabled = false; button.textContent = 'Найти игроков';
-      status.textContent = (data && data.reason) || 'Вы вышли из лобби.';
+      room = null; joinRequested = false; myId = null; saveSession(null);
+      resetLobby((data && data.reason) || 'Вы вышли из лобби.');
+      if(window.NET && NET.on){ started = false; gameState = 'menu'; menuStage = 'home'; picker.hidden = false; }
     });
     nextSocket.on('room:error', data => {
-      joinRequested = false; status.textContent = data.message; start.disabled = false; button.disabled = false; button.textContent = 'Найти игроков';
+      joinRequested = false; status.textContent = data.message; start.disabled = false; button.disabled = false; createButton.disabled = false; button.textContent = 'Найти игроков';
       if(data.code==='ACCOUNT_REQUIRED' && typeof openAccountModal==='function') openAccountModal();
     });
-    nextSocket.on('room:started', () => { status.textContent = 'Матч запускается...'; start.disabled = true; });
-    nextSocket.on('match:begin', data => { started = true; window.__shadowOnlineMatch = data; canvas.focus(); });
+    nextSocket.on('match:begin', data => { started = true; });
     window.__shadowOnlineSocket = nextSocket;
   }
   if(socket) bindSocket(socket);
@@ -376,35 +401,24 @@
   const MODE_LABEL = {'1v1':'1 на 1 • Solo Mid','2v2':'2 на 2','3v3':'3 на 3','4v4':'4 на 4'};
   const RULE_LABEL = {turbo:'Турбо',allpick:'All Pick'};
   document.getElementById('lobby-close').addEventListener('click', () => { picker.hidden = true; });
-  function isHost(){ return !!(socket && room && room.hostId === socket.id); }
+  function isHost(){ return !!(socket && room && room.hostId === myId); }
   function ensureSocketAndJoin(create){
-    if(!accountSessionToken() || !window.__shadowAccountProfile){
-      status.textContent='Для игры в мультиплеер нужен аккаунт.';
-      if(typeof openAccountModal==='function') openAccountModal();
-      return;
-    }
     if(!socket){
       if(typeof io !== 'function'){ status.textContent = 'Онлайн-сервер недоступен'; return; }
       socket = window.dsSocket ? window.dsSocket() : io(); bindSocket(socket);
     }
     if(room || joinRequested) return;
-    joinRequested = true; pendingCreate = !!create;
+    joinRequested = true; pendingCreate = !!create; pendingCode = create ? '' : (document.getElementById('lobby-code')?.value || '').trim();
     button.disabled = true; createButton.disabled = true;
     status.textContent = 'Подключение к серверу';
     if(socket.connected){ joinRequested = false; emitMatchJoin(); }
     else socket.connect();
   }
-  let pendingCreate = false;
+  let pendingCreate = false, pendingCode = '';
   function emitMatchJoin(){
-    const token=accountSessionToken();
-    if(!token || !window.__shadowAccountProfile){
-      status.textContent='Войдите в аккаунт, чтобы играть в мультиплеер.';
-      button.disabled=false; createButton.disabled=false;
-      if(typeof openAccountModal==='function') openAccountModal();
-      return;
-    }
-    socket.emit('match:join', { accountToken:token, create:pendingCreate });
-    pendingCreate = false;
+    const token = accountSessionToken();
+    socket.emit('match:join', { accountToken:token, create:pendingCreate, code:pendingCode });
+    pendingCreate = false; pendingCode = '';
   }
   button.addEventListener('click', () => ensureSocketAndJoin(false));
   createButton.addEventListener('click', () => ensureSocketAndJoin(true));
@@ -437,7 +451,7 @@
   function slotRow(next, slot){
     const member = next.players.find(item => item.slot === slot);
     const row = document.createElement('div');
-    row.className = 'lobby-slot' + (member ? ' taken' : ' empty') + (member && member.id === socket.id ? ' mine' : '');
+    row.className = 'lobby-slot' + (member ? ' taken' : ' empty') + (member && member.id === myId ? ' mine' : '');
     if(member){
       if(member.frame) row.dataset.frame = member.frame;
       row.appendChild(heroPortrait(member.hero, 40));
@@ -446,7 +460,7 @@
       nm.textContent = (member.nick || 'Игрок') + (member.id === next.hostId ? ' ★' : '');
       const hn = document.createElement('small'); hn.textContent = heroName(member.hero);
       text.append(nm, hn); row.appendChild(text);
-      if(isHost() && member.id !== socket.id){
+      if(isHost() && member.id !== myId){
         const kick = document.createElement('button'); kick.className = 'slot-kick'; kick.textContent = '✕'; kick.title = 'Исключить';
         kick.addEventListener('click', () => socket.emit('room:kick', {id:member.id}));
         row.appendChild(kick);
@@ -461,7 +475,7 @@
   }
 
   function renderHeroGrid(next){
-    const me = next.players.find(item => item.id === socket.id);
+    const me = next.players.find(item => item.id === myId);
     const copies = {}; next.players.forEach(item => { if(item.hero) copies[item.hero] = (copies[item.hero] || 0) + 1; });
     const maxCopies = next.settings && next.settings.ranked ? 1 : 2;
     heroGrid.innerHTML = '';
@@ -485,7 +499,7 @@
     createButton.disabled = false;
     const host = next.players.find(item => item.id === next.hostId);
     const s = next.settings || {};
-    document.getElementById('lobby-heading').textContent = 'Лобби ' + next.roomId;
+    document.getElementById('lobby-heading').textContent = 'Код лобби: ' + next.roomId;
     document.getElementById('lobby-name').textContent = s.name || 'Лобби';
     document.getElementById('lobby-leader').textContent = 'Лидер лобби: ' + (host ? (host.nick || 'Игрок') : '—');
     status.textContent = 'Игроков: ' + next.players.filter(p => !p.bot).length + ' • ' + (MODE_LABEL[s.mode] || '') + ' • ' + (RULE_LABEL[s.ruleset] || '');

@@ -26,7 +26,9 @@ const RuneVisuals = (function(){
     }
   }
   /* Площадка: тёмный диск, каменное кольцо с насечками и лёгкое свечение. rune может быть null (спот пуст). */
+  const T3 = () => window.Terrain3D && Terrain3D.on && window.World3D && World3D.on ? Terrain3D : null;
   function drawPad(g,x,y,rune,t){
+    if(T3()) return T3().runePad(g,x,y);
     const q=quality(), col = rune ? rune.color : '#9aa7b8';
     g.save(); g.translate(x,y);
     g.fillStyle='rgba(8,10,14,0.35)'; g.beginPath(); g.ellipse(0,2,46,34,0,0,Math.PI*2); g.fill();
@@ -67,6 +69,9 @@ const RuneVisuals = (function(){
         g.beginPath(); g.ellipse(0,4,12+k*50,8+k*34,0,0,Math.PI*2); g.stroke();
         g.globalAlpha=(1-k)*0.6; g.fillStyle=st.c2; g.fillRect(-2,-90*(1-k)*0.9+bob,4,90*(1-k)*0.9);
       }
+      if(T3()){ g.globalAlpha=Math.min(1,appear*1.4); g.save(); g.globalCompositeOperation='source-over'; T3().rune(g,rune.type,0,0,t,.5+.5*ease); g.restore(); g.restore();
+        if(q.sparkMax>0 && sparks.length<q.sparkMax*2 && Math.random()<dt*q.sparkMax) sparks.push({x:rune.x+(Math.random()-0.5)*34,y:rune.y-14,vx:(Math.random()-0.5)*10,vy:-22-Math.random()*20,life:1,max:1,c:rune.color});
+        continue; }
       g.globalAlpha=Math.min(1,appear*1.4);
       g.translate(0,bob); g.scale(pulse*(0.4+0.6*ease),pulse*(0.4+0.6*ease));
       if(q.glow){ g.shadowColor=rune.color; g.shadowBlur=20+Math.sin(t*4)*6; }

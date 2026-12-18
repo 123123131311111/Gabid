@@ -1,0 +1,77 @@
+/* =========================================================
+   DotaSense 0.11.0 — НОВОЕ МЕНЮ. Прежний тяжёлый 3D-демон убран.
+   Фон (луна, горы, руины, мёртвый лес, треснувшая земля) рисуется один раз и хранится картинками; каждый кадр — только
+   туман, угли и живой герой на видеокарте. Тут же 3D-портреты вместо старых рисованных рожиц и фон заставки матча.
+   ========================================================= */
+(function(){
+'use strict';
+if(!window.GLModels || !window.Terrain3D) return;
+const TAU = Math.PI*2, sin = Math.sin, cos = Math.cos, mk = (w,h) => { const c = document.createElement('canvas'); c.width = Math.max(1,w|0); c.height = Math.max(1,h|0); return c; };
+const ok = () => GLModels.ok && Terrain3D.ok, rng = s => () => { s = (Math.imul(s,1664525)+1013904223)>>>0; return s/4294967296; };
+/* ---------- 3D-портреты ---------- */
+const HEAD = {earthshaker:[1.5,1.15],sasych:[1.72,1],virsudi:[1.72,1.05],chip:[2.12,.9],shadow:[1.95,1.15],vyselki:[2.3,1.2],juvsyut:[1.95,1],sniper:[1.78,.9],vaspassir:[1.82,1],savely:[1.95,1.05],ilya:[1.98,1.05],prok:[1.98,1.05]}, ICON = new Map();
+function bust(def,size,w,h){
+  w = w||size; h = h||size; const key = def.id+'|'+(def.skinId||'')+'|'+w+'x'+h; let c = ICON.get(key); if(c) return c; if(ICON.size > 260) ICON.clear();
+  const k = Math.min(2,Math.max(1.5,window.devicePixelRatio||1)), W = Math.round(w*k), Hh = Math.round(h*k), [hy,z] = HEAD[def.id]||[1.96,.92]; c = mk(W,Hh); const g = c.getContext('2d'), c1 = def.color||'#334', c2 = def.color2||'#fff';
+  let q = g.createLinearGradient(0,0,0,Hh); q.addColorStop(0,'#0b0910'); q.addColorStop(1,'#1a1218'); g.fillStyle = q; g.fillRect(0,0,W,Hh); q = g.createRadialGradient(W*.5,Hh*.42,2,W*.5,Hh*.42,W*.75); q.addColorStop(0,c2+'99'); q.addColorStop(.4,c1+'77'); q.addColorStop(1,'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(0,0,W,Hh);
+  const f = Math.max(W,Hh)*.60/z*9; const img = GLModels.render({id:def.id,skinId:def.skinId,color:def.color,color2:def.color2},{W,H:Hh,yaw:.42,pitch:.1,t:.35,pose:{kind:'idle'},f,cx:W*.5,cy:Hh*.46+(hy-1.3)*f/9,det:1,exp:.95,rimK:1.7}); g.drawImage(img,0,0,W,Hh,0,0,W,Hh); if(img.close) img.close();
+  q = g.createLinearGradient(0,Hh*.55,0,Hh); q.addColorStop(0,'rgba(0,0,0,0)'); q.addColorStop(1,'rgba(4,2,6,.72)'); g.fillStyle = q; g.fillRect(0,0,W,Hh); ICON.set(key,c); return c;
+}
+window.HeroIcon = bust;
+const strip0 = drawHeroStripIcon; drawHeroStripIcon = function(def,x,y,size,now,dead){ if(!ok()||!Hero3D.has(def.id)) return strip0.apply(this,arguments); let c; try { c = bust(def,Math.round(size)); } catch(e){ return strip0.apply(this,arguments); } ctx.save(); ctx.beginPath(); ctx.roundRect(x,y,size,size,4); ctx.clip(); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(c,x,y,size,size); if(dead){ ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = '#777'; ctx.fillRect(x,y,size,size); ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = 'rgba(8,4,8,.62)'; ctx.fillRect(x,y,size,size); } ctx.restore(); };
+const port0 = window.__renderHeroPortrait; window.__renderHeroPortrait = function(t,id){ const def = HERO_DEFS.find(h => h.id===id); if(!def||!t||!ok()) return port0(t,id); try { const g = t.getContext('2d'); g.clearRect(0,0,t.width,t.height); g.imageSmoothingQuality = 'high'; g.drawImage(bust(def,0,t.width,t.height),0,0,t.width,t.height); return true; } catch(e){ return port0(t,id); } };
+const tex0 = drawHeroTexture; drawHeroTexture = function(def,x,y,w,h,now,large){ if(large||!ok()||!Hero3D.has(def.id)||Math.min(w,h)>150||def.closeUp) return tex0.apply(this,arguments); const d = gameState!=='playing'?menuHeroDef(def):def; try { const c = bust(d,0,Math.round(w),Math.round(h)); ctx.save(); ctx.beginPath(); ctx.roundRect(x,y,w,h,Math.min(10,w*.12)); ctx.clip(); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(c,x,y,w,h); ctx.restore(); ctx.strokeStyle = 'rgba(255,214,140,.42)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.roundRect(x,y,w,h,Math.min(10,w*.12)); ctx.stroke(); } catch(e){ tex0.apply(this,arguments); } };
+/* ---------- живописный фон ---------- */
+const PAL = {dire:{sky:['#050308','#1a0710','#4a0f14','#9a2c18'],fog:'150,44,36',moon:['#ffd0a8','#e8492c','#5a0c18'],mt:['#2a0d16','#1c0a12','#11070c'],gr:['#1c1216','#0a0608'],lava:'#ff5a1c'},radiant:{sky:['#050a12','#0e2030','#245060','#7aa08a'],fog:'120,190,180',moon:['#fffbe8','#cfe8e0','#5a8a90'],mt:['#1a3a42','#122a30','#0b1a1e'],gr:['#1a241a','#080e0a'],lava:'#5ad8ff'}};
+const noise1 = (R,n) => { const a = Array.from({length:n+2},R); return x => { const i = Math.floor(x*n), f = x*n-i, u = f*f*(3-2*f); return a[i]*(1-u)+a[i+1]*u; }; };
+function layers(kind,w,h,k){
+  const P = PAL[kind], R = rng(kind==='dire'?7717:4242), dk = kind==='dire', hy = h*.56, out = {}; const L = () => { const c = mk(w*k,h*k), g = c.getContext('2d'); g.scale(k,k); g.imageSmoothingQuality = 'high'; return [c,g]; };
+  const spr = (g,id,skin,ppu,x,y,s,dim,fl) => { const q = Terrain3D.sprite(id,skin,ppu); if(!dim){ Terrain3D.put(g,q,x,y,s,fl); return; } const t = mk(q.c.width,q.c.height), tg = t.getContext('2d'); tg.drawImage(q.c,0,0); tg.globalCompositeOperation = 'source-atop'; tg.fillStyle = dim; tg.fillRect(0,0,t.width,t.height); Terrain3D.put(g,{c:t,w:q.w,h:q.h,ax:q.ax,ay:q.ay},x,y,s,fl); };
+  { const [c,g] = L(), q = g.createLinearGradient(0,0,0,hy*1.12); P.sky.forEach((s,i) => q.addColorStop([0,.42,.78,1][i],s)); g.fillStyle = q; g.fillRect(0,0,w,h);
+    for(let i=0;i<170;i++){ g.fillStyle = `rgba(255,${dk?210:240},${dk?190:255},${R()*.6})`; const s = R()*1.5+.3; g.fillRect(R()*w,R()*hy*.7,s,s); }
+    const mx = w*.5, my = h*.31, mr = h*.205; let m = g.createRadialGradient(mx,my,mr*.6,mx,my,mr*4); m.addColorStop(0,`rgba(${dk?'255,86,50':'190,240,230'},.62)`); m.addColorStop(.35,`rgba(${dk?'200,40,30':'110,190,190'},.2)`); m.addColorStop(1,'rgba(0,0,0,0)'); g.fillStyle = m; g.fillRect(0,0,w,h);
+    m = g.createRadialGradient(mx-mr*.34,my-mr*.36,mr*.08,mx,my,mr*1.04); P.moon.forEach((s,i) => m.addColorStop([0,.5,1][i],s)); g.save(); g.beginPath(); g.arc(mx,my,mr,0,TAU); g.clip(); g.fillStyle = m; g.fillRect(mx-mr,my-mr,mr*2,mr*2); for(let i=0;i<46;i++){ const a = R()*TAU, d = Math.sqrt(R())*mr, r = mr*(.02+R()*R()*.2); g.fillStyle = `rgba(${dk?'60,6,12':'40,80,90'},${.08+R()*.16})`; g.beginPath(); g.ellipse(mx+cos(a)*d,my+sin(a)*d,r,r*.85,0,0,TAU); g.fill(); g.strokeStyle = `rgba(255,220,190,${R()*.12})`; g.lineWidth = 1; g.stroke(); } g.restore();
+    for(let i=0;i<26;i++){ const x = R()*w, y = h*(.1+R()*.42), rw = w*(.08+R()*.2), rh = h*(.012+R()*.03); const t = SpellFX.tint('smoke'+(i&3),dk?(i%3?'#2a0a12':'#7a2018'):(i%3?'#102832':'#4a8088')); g.globalAlpha = .28+R()*.3; g.drawImage(t,x-rw,y-rh*2,rw*2,rh*4); } g.globalAlpha = 1; out.sky = c; }
+  { const [c,g] = L(); for(let l=0;l<3;l++){ const n1 = noise1(R,7+l*4), n2 = noise1(R,40+l*20); g.fillStyle = P.mt[l]; g.beginPath(); g.moveTo(0,h); for(let x=0;x<=w;x+=3){ const u = x/w, v = n1(u)*.7+n2(u)*.22; g.lineTo(x,hy-h*(.20-.055*l)*v+h*.02*l); } g.lineTo(w,h); g.fill(); const q = g.createLinearGradient(0,hy-h*.12,0,hy+h*.05); q.addColorStop(0,`rgba(${P.fog},0)`); q.addColorStop(1,`rgba(${P.fog},.26)`); g.fillStyle = q; g.fillRect(0,hy-h*.12,w,h*.2); }
+    const t = dk?'t1':'t0', dim = dk?'rgba(26,7,14,.55)':'rgba(12,30,36,.5)', u = h/760; spr(g,'bld_ancient',t,56,w*.5,hy+h*.028,1.35*u,dim); for(const [x,s,y] of [[.31,1.3,.035],[.69,1.3,.035],[.18,1.75,.06],[.82,1.75,.06]]) spr(g,'bld_tower',t+'b',42,w*x,hy+h*y,s*u,dim); for(const x of [.40,.60]) spr(g,'bld_rax',t,44,w*x,hy+h*.03,1.0*u,dim); for(let i=0;i<34;i++){ const x = R(); if(Math.abs(x-.5)<.1) continue; spr(g,'tree_'+(dk?'d':'r')+(R()*6|0),'t0',dk?47:44,w*x,hy+h*(.02+R()*.05),(.55+R()*.45)*u,dk?'rgba(20,6,12,.66)':'rgba(9,24,26,.62)',R()<.5); } out.mid = c; }
+  { const [c,g] = L(); const q = g.createLinearGradient(0,hy,0,h); q.addColorStop(0,P.gr[0]); q.addColorStop(1,P.gr[1]); g.fillStyle = q; g.beginPath(); g.moveTo(0,hy+h*.05); for(let x=0;x<=w;x+=20) g.lineTo(x,hy+h*.045+sin(x*.011)*h*.005); g.lineTo(w,h); g.lineTo(0,h); g.fill();
+    /* плиты в перспективе */
+    const px = (u,v) => w*.5+(u-.5)*w*(.5+v*2.3), py = v => hy+h*.05+(h*.46)*Math.pow(v,1.35); for(let j=0;j<11;j++) for(let i=-6;i<18;i++){ const v0 = j/11, v1 = (j+.93)/11, of = (j%2)*.5, u0 = (i+of)/12, u1 = (i+of+.94)/12, s = R(); g.fillStyle = dk?`rgba(${44+s*26},${30+s*18},${36+s*18},${.34+.3*v0})`:`rgba(${56+s*28},${70+s*28},${64+s*24},${.34+.3*v0})`; g.beginPath(); g.moveTo(px(u0,v0),py(v0)); g.lineTo(px(u1,v0),py(v0)); g.lineTo(px(u1,v1),py(v1)); g.lineTo(px(u0,v1),py(v1)); g.fill(); g.fillStyle = `rgba(255,${dk?170:240},${dk?130:220},${.05+s*.05})`; g.fillRect(px(u0,v0),py(v0),px(u1,v0)-px(u0,v0),1.2); }
+    g.save(); g.globalCompositeOperation = 'lighter'; g.translate(w*.5,h*.85); g.scale(1,.27); const cr = SpellFX.tint('crack',P.lava), rn = SpellFX.tint('rune',P.lava), r = h*.46; g.globalAlpha = .8; g.drawImage(cr,-r*1.5,-r*1.5,r*3,r*3); g.globalAlpha = .62; g.drawImage(rn,-r,-r,r*2,r*2); g.restore();
+    const gl = g.createRadialGradient(w*.5,h*.86,0,w*.5,h*.86,w*.4); gl.addColorStop(0,dk?'rgba(255,80,30,.26)':'rgba(90,210,240,.2)'); gl.addColorStop(1,'rgba(0,0,0,0)'); g.globalCompositeOperation = 'lighter'; g.fillStyle = gl; g.fillRect(0,hy,w,h-hy); g.globalCompositeOperation = 'source-over'; out.ground = c; }
+  { const [c,g] = L(), u = h/760, t = dk?'d':'r', dim = dk?'rgba(8,3,7,.72)':'rgba(4,12,12,.66)'; for(const [x,y,s,f] of [[-.01,1.04,4.4,0],[1.01,1.04,4.4,1],[.10,.93,2.7,1],[.905,.93,2.7,0]]) spr(g,'tree_'+t+(dk?[0,2,1,5]:[0,3,1,2])[Math.round(x*3)&3],'t0',Math.round((dk?47:44)*s*u*.8),w*x,h*y,1.25,dim,!!f); for(const [x,y,s] of [[.07,1.0,3.4],[.95,1.01,3.6],[.22,1.06,2.6],[.80,1.07,2.6]]) spr(g,'rock'+(dk?3+(x*10|0)%3:(x*10|0)%3),'t0',Math.round(42*s*u*.8),w*x,h*y,1,dk?'rgba(8,3,7,.5)':'rgba(4,12,12,.45)'); out.near = c; }
+  return out;
+}
+const SC = {}; function scene(kind,w,h){ const key = w+'x'+h, s = SC[kind]; if(s && s.key===key) return s; const k = Math.min(1,1500/w)*(GLModels.soft?.75:1)*Math.min(1.35,window.devicePixelRatio||1); return SC[kind] = Object.assign({key},layers(kind,w,h,k)); }
+/* ---------- герой меню ---------- */
+const HM = {i:-1, t:-99, bmp:null, st:0}; const SIZE = {shadow:.66, vyselki:.85}; const SHOW = ['exileKnight','pyro','shadow','juggernaut','mageHunter','golly','dawnMaiden','psih','earthshaker','warlord','grisha','virsudi'];
+function menuHero(now){ const fav = typeof favoriteHeroId!=='undefined'&&favoriteHeroId&&HERO_DEFS.find(d => d.id===favoriteHeroId); if(fav){ HM.def = menuHeroDef(fav); HM.k = 1; return; } if(now-HM.t > 14){ HM.t = now; HM.i = HM.i<0?0:(HM.i+1)%SHOW.length; HM.next = HERO_DEFS.find(d => d.id===SHOW[HM.i]); } HM.def = HM.next; HM.k = Math.min(1,(now-HM.t)/.8,(HM.t+14-now)/.5); }
+function drawHero(cx,gy,H,now,dim){
+  menuHero(now); const d = HM.def; if(!d) return; const dpr = Math.min(1.5,appliedRenderScale||1), q = GLModels.soft?.8:dpr, W = Math.round(H*1.25*q), Hh = Math.round(H*1.12*q);
+  const every = GLModels.soft?3:1; HM.n = (HM.n||0)+1;
+  if(!HM.bmp || HM.n%every===0 || HM.id!==d.id+d.skinId || HM.W!==W){ const f = H*.262*(SIZE[d.id]||1)*q*9, yaw = -.12+Math.max(-.5,Math.min(.5,(mouse.x-cx)/VW))*.9; const img = GLModels.render(d,{W,H:Hh,yaw:(HM.yaw = (HM.yaw||0)+(yaw-(HM.yaw||0))*.08),pitch:.13,t:now,pose:{kind:'show'},live:true,f,cx:W/2,cy:Hh*.955-1.3*f/9,shadow:.55,exp:.92,rimK:1.9,rim:[1,.42,.2],glow:.9}); if(img){ if(HM.bmp&&HM.bmp.close) HM.bmp.close(); HM.bmp = img; HM.W = W; HM.H = Hh; HM.id = d.id+d.skinId; } }
+  if(!HM.bmp) return; ctx.save(); ctx.globalAlpha = Math.max(0,Math.min(1,HM.k))*(dim||1); ctx.imageSmoothingQuality = 'high'; const w = HM.W/q, h = HM.H/q; ctx.drawImage(HM.bmp,0,0,HM.W,HM.H,cx-w/2,gy-h*.955,w,h); ctx.restore();
+}
+/* ---------- кадр меню ---------- */
+let px = 0, py = 0; const FOG = {dire:['#5a1a18','#2c0c12'],radiant:['#4a8a88','#1c4048']};
+function backdrop(now,kind,o){
+  const s = scene(kind,VW,VH), w = VW, h = VH; px += ((mouse.x/VW-.5)-px)*.05; py += ((mouse.y/VH-.5)-py)*.05; const L = (c,k,z) => { z = z||1.04; ctx.drawImage(c,-w*(z-1)/2-px*w*k,-h*(z-1)/2-py*h*k*.5,w*z,h*z); };
+  ctx.save(); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; L(s.sky,.006); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .16+.07*sin(now*.8); const g = SpellFX.tint('glow',kind==='dire'?'#ff5a2a':'#8fe4e0'); ctx.drawImage(g,w*.5-h*.62,h*.31-h*.62,h*1.24,h*1.24); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; L(s.mid,.014);
+  const fog = (y,a,v,c,sz,n) => { const t = SpellFX.tint('smoke'+(n&3),c); ctx.globalAlpha = a; for(let i=0;i<3;i++){ const W = w*sz, x = ((now*v+i*W*.62+n*300)%(W*1.9+w))-W; ctx.drawImage(t,x,y,W,h*.34); } ctx.globalAlpha = 1; };
+  if(perfLevel < 3) fog(h*.40,.34,14,FOG[kind][0],.8,0); L(s.ground,.022);
+  if(o&&o.hero){ drawHero(o.x||w*.5,o.y||h*.93,o.h||h*.74,now); } if(perfLevel < 3) fog(h*.70,.30,-22,FOG[kind][1],.9,1); if(!(o&&o.nonear)) L(s.near,.045,1.07); if(perfLevel < 2) fog(h*.80,.24,30,FOG[kind][0],1.0,2);
+  if(perfLevel < 3){ ctx.globalCompositeOperation = 'lighter'; const c1 = SpellFX.tint('glow',kind==='dire'?'#ff6a24':'#7fe8e0'), c2 = SpellFX.tint('glow',kind==='dire'?'#ffc060':'#e8fff0'), n = perfLevel<2?44:20; for(let i=0;i<n;i++){ const h0 = (i*.618)%1, h1 = (i*.381+.2)%1, ph = (now*(.03+h0*.05)+h1)%1, x = w*((i*.754877)%1)+sin(now*(.5+h0)+i)*26+px*40*h0, y = h*(1.04-ph*1.1), r = 2.2+h1*5; ctx.globalAlpha = sin(ph*Math.PI)*(.45+.5*h0); ctx.drawImage(i%4?c1:c2,x-r*2,y-r*2,r*4,r*4); } }
+  ctx.restore();
+}
+const clean0 = dsCleanBackdrop; dsCleanBackdrop = function(now){ if(!ok()) return clean0.apply(this,arguments); dsThemeTick(now); backdrop(now,'dire',{hero:true,x:VW*.5,y:VH*.935,h:VH*.80}); };
+const wideDim = (a) => { ctx.fillStyle = `rgba(5,3,7,${a})`; ctx.fillRect(0,0,VW,VH); };
+const gen0 = drawMenuGenericBackdrop; drawMenuGenericBackdrop = function(now){ if(!ok()) return gen0.apply(this,arguments); backdrop(now,'dire',{}); wideDim(.58); };
+const mode0 = drawModeBackdrop; drawModeBackdrop = function(now){ if(!ok()) return mode0.apply(this,arguments); backdrop(now,'dire',{}); wideDim(.46); };
+const ds0 = drawDotaSenseBackdrop; drawDotaSenseBackdrop = function(now){ if(!ok()) return ds0.apply(this,arguments); backdrop(now,'dire',{hero:VH>560,x:VW*.5,y:VH*.80,h:Math.min(VH*.5,VW*.9),nonear:VW<700}); wideDim(.18); };
+const draft0 = drawDraftBackdrop; drawDraftBackdrop = function(now){ if(!ok()) return draft0.apply(this,arguments); backdrop(now,'dire',{}); wideDim(.62); };
+/* ---------- заставка матча: те же 3D-декорации ---------- */
+const ll0 = lineupLayers; lineupLayers = function(side){ if(!ok()) return ll0.apply(this,arguments); const key = side+'|3d|'+VW+'x'+VH, c = lineupBgCache[side]; if(c && c.key===key) return c; const LW = Math.round(VW*1.25), LH = Math.round(VH*1.1), q = layers(side?'dire':'radiant',LW,LH,Math.max(.6,Math.min(1,appliedRenderScale*.8))); const mid = mk(q.mid.width,q.mid.height), g = mid.getContext('2d'); g.drawImage(q.mid,0,0); g.drawImage(q.ground,0,0); return lineupBgCache[side] = {key,far:q.sky,mid,near:q.near,LW,LH}; };
+/* прогрев под загрузочным экраном: в меню сразу плавно */
+window.addEventListener('load',() => setTimeout(() => { try { if(ok()){ Terrain3D.warm(); scene('dire',VW,VH); } } catch(e){ console.warn('menu warm',e); } },50));
+window.MenuScene = {backdrop,bust,scene};
+})();

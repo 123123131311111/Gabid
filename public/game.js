@@ -41,7 +41,7 @@ let perfNoticeText = '', perfNoticeUntil = 0, perfLastCheck = 0, perfFrameCount 
 function perfLite(){ return perfLevel >= 3; }
 let appliedRenderScale = 1;
 /* в меню разрешение полное (текст читаем), мыло включается только в матче */
-const DRS = {k:1, min:0.75, good:0};   /* 0.10.8.2: не ниже 75% — дальше картинка заметно «мылится» */   /* динамическое разрешение, см. perfSample */
+const DRS = {k:1, min:0.6, good:0};   /* динамическое разрешение, см. perfSample */
 function perfRenderScale(){
   const base = Engine.Display.scale(perfLevel, gameState !== 'menu');
   if(gameState === 'menu' || perfLevel >= 3 || DRS.k >= 1) return base;
@@ -74,6 +74,7 @@ function fxCap(){ return perfLevel === 0 ? 220 : (perfLevel === 1 ? 150 : (perfL
    2) Если не помогло — понижаем тир графики, вплоть до «Супер низкой».
    3) Когда запас FPS появляется — разрешение возвращается обратно. */
 function perfSample(now){
+  if(window.__noAdapt) return;
   if(gameState !== 'playing' || gameTime < 4 || matchIntroStart >= 0){ perfLastCheck = 0; perfFrameCount = 0; return; }
   if(!perfLastCheck){ perfLastCheck = now; perfFrameCount = 0; return; }
   perfFrameCount++;
@@ -82,16 +83,15 @@ function perfSample(now){
   const fps = perfFrameCount * 1000 / span;
   perfFrameCount = 0; perfLastCheck = now;
   if(span > 6000) return;                       /* вкладка была в фоне — замер недостоверен */
-  const hz = Math.max(30, Math.min(FPSCAP.limit || 1e9, FPSCAP.hz || 60));
-  const target = FPSCAP.limit === 30 ? 28 : (hz >= 100 ? 58 : 50);   /* 0.10.8.2: держим ≥60 (на 60 Гц мониторе — ≥50) */
+  const target = FPSCAP.limit === 30 ? 28 : 40;
   if(fps < target){
     DRS.good = 0;
-    if(fps < target*0.5 && perfLevel < 3){ setPerfLevel(perfLevel + 1); DRS.k = perfLevel >= 3 ? 1 : 0.8; }   /* сильные лаги — сразу ступенька вниз */
+    if(fps < target*0.5 && perfLevel < 3){ setPerfLevel(perfLevel + 1); DRS.k = perfLevel >= 3 ? 1 : 0.7; }   /* сильные лаги — сразу ступенька вниз */
     else if(perfLevel < 3 && DRS.k > DRS.min + 0.001){ DRS.k = Math.max(DRS.min, +(DRS.k - (fps < target*0.6 ? 0.2 : 0.1)).toFixed(2)); }
-    else if(perfLevel < 2){ setPerfLevel(perfLevel + 1); DRS.k = 0.85; }
+    else if(perfLevel < 2){ setPerfLevel(perfLevel + 1); DRS.k = 0.8; }
     else if(perfLevel === 2 && fps < target*0.6){ setPerfLevel(3); DRS.k = 1; }
   } else {
-    const ceil = hz * 0.9;
+    const ceil = FPSCAP.limit > 0 ? FPSCAP.limit * 0.93 : 70;
     if(fps >= ceil && DRS.k < 1 && ++DRS.good >= 2){ DRS.k = Math.min(1, +(DRS.k + 0.1).toFixed(2)); DRS.good = 0; }
   }
 }
@@ -103,25 +103,16 @@ window.addEventListener('keydown', e => {
    На мониторах 120/144/240 Гц игра раньше рисовала кадр на каждый vsync — лишняя нагрузка при той же картинке.
    Пропускаем «лишние» rAF-кадры ДО Engine.Clock.tick: dt при этом считается по реальному времени, поэтому
    игровое время, физика и подшаги (Clock.steps) не меняются. Сетевая синхронизация идёт через setInterval и не затронута.
-   Сменить: Shift+F9 (60 → 30 → без лимита), значение хранится в localStorage 'dota-sens-fpscap'. */
-/* 0.10.8.2: по умолчанию лимита нет — игра идёт с частотой монитора (120/144 Гц и выше), раньше был жёсткий потолок 60.
-   Выбор в «Расширенной графике» → «ЛИМИТ FPS» (или Shift+F9). Старое значение 60 «по умолчанию» один раз сбрасывается. */
-const FPSCAP_OPTS = [30, 60, 120, 144, 0];
-const FPSCAP = { limit:0, nextT:0, rawLast:0, rawEma:0, hz:60, ivs:[] };
+   Сменить: Shift+F9 (60 → 30 → без лимита), значение хранится в localStorage 'dota-sens-fpscap2'. */
+const FPSCAP = { limit:0, nextT:0, rawLast:0, rawEma:0 };
 try {
-  const sv = localStorage.getItem('dota-sens-fpscap');
-  const migrated = localStorage.getItem('dota-sens-fpscap-v2');
-  if(sv !== null){ const v = parseInt(sv, 10); if(FPSCAP_OPTS.includes(v)) FPSCAP.limit = v; }
-  if(!migrated){ if(FPSCAP.limit === 60) FPSCAP.limit = 0; localStorage.setItem('dota-sens-fpscap-v2', '1'); localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); }
+  const sv = localStorage.getItem('dota-sens-fpscap2');
+  if(sv !== null){ const v = parseInt(sv, 10); if(v === 0 || v === 30 || v === 60 || v === 120) FPSCAP.limit = v; }
 } catch(err) {}
-function fpsCapSet(v){
-  FPSCAP.limit = FPSCAP_OPTS.includes(v) ? v : 0; FPSCAP.nextT = 0;
-  try { localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); } catch(err) {}
-}
 function fpsCapCycle(){
-  FPSCAP.limit = FPSCAP_OPTS[(FPSCAP_OPTS.indexOf(FPSCAP.limit) + 1) % FPSCAP_OPTS.length];
+  FPSCAP.limit = FPSCAP.limit === 60 ? 30 : (FPSCAP.limit === 30 ? 0 : 60);
   FPSCAP.nextT = 0;
-  try { localStorage.setItem('dota-sens-fpscap', String(FPSCAP.limit)); } catch(err) {}
+  try { localStorage.setItem('dota-sens-fpscap2', String(FPSCAP.limit)); } catch(err) {}
 }
 
 /* ===== PERF-DIAG: ВРЕМЕННАЯ диагностическая панель (F9) =====
@@ -550,6 +541,8 @@ const GAME_MODES = {
 let gameMode = 'turbo';
 /* true во время онлайн-матча: возрождение и счёт убийств/смертей ведёт сервер, а не локальная симуляция */
 let onlineMatchActive = false;
+/* 0.11.0: точка подключения онлайна. Пока матч офлайновый, NET.on === false и ничего не меняется. */
+const NET = window.NET = {on:false, host:true, owns:() => true, mayHurt:() => true, hurt:() => false};
 function gameModeCfg(){ return GAME_MODES[gameMode] || GAME_MODES.turbo; }
 const BOT_FARM_PHASE_TIME = 180;
 const BOT_SCENARIO_NAMES = [
@@ -564,25 +557,12 @@ const BASE_HEAL_RADIUS = 420;
 const BASE_HEAL_RATE   = 0.25;
 const WAVE_INTERVAL = 30;
 
-const LANES = [
-  [{x:700,y:2900},{x:1800,y:1800},{x:2900,y:700}],
-  [{x:520,y:2880},{x:400,y:900},{x:900,y:400},{x:2900,y:500}],
-  [{x:720,y:3120},{x:3100,y:3120},{x:3220,y:2900},{x:3220,y:900},{x:2960,y:600}]
-];
+const LANES = MAP_LAYOUT.lanes.map(l => l.map(MAP_LAYOUT.raw));   /* 0.11.0: вся карта — в js/data/map-layout.js (общая с сервером) */
 
 /* Баланс башен (те же числа в server.js): урон чуть ниже прежнего, радиус достаёт до реки.
    Мид-башни стоят в ~300–400 px от берега, поэтому внешняя бьёт на 720, внутренняя на 680. */
 const TOWER_BAL = {dmg:66, atkTime:1.15, rangeT1:720, rangeT2:680, ancientDmg:190, rankedHpMul:2.1};
-const TOWER_SPOTS = [
-  /* lane 0 — мид, lane 1 — верх, lane 2 — низ.
-     tier 1 — внешняя башня, tier 2 — внутренняя, ближе к трону. */
-  {team:0,lane:0,tier:1,x:1550,y:2050},{team:0,lane:0,tier:2,x:1040,y:2560},
-  {team:0,lane:1,tier:1,x:445,y:1600},{team:0,lane:1,tier:2,x:480,y:2350},
-  {team:0,lane:2,tier:1,x:1600,y:3120},{team:0,lane:2,tier:2,x:1000,y:3120},
-  {team:1,lane:0,tier:1,x:2000,y:1600},{team:1,lane:0,tier:2,x:2560,y:1040},
-  {team:1,lane:1,tier:1,x:2600,y:485},{team:1,lane:1,tier:2,x:2940,y:498},
-  {team:1,lane:2,tier:1,x:3110,y:3100},{team:1,lane:2,tier:2,x:3220,y:800}
-];
+const TOWER_SPOTS = MAP_LAYOUT.towers.map(MAP_LAYOUT.raw);
 
 let units = [], heroes = [], projectiles = [], aoes = [], walls = [], trees = [], fxs = [], particles = [], texts = [], runes = [], grassBends = [];
 let mo3giMines = [];
@@ -3096,8 +3076,7 @@ function applyDamage(target, amount, source){
     ? source
     : (source && source.source && source.source.coins !== undefined ? source.source : null);
   if(target.type === 'hero' && sourceHero && sourceHero !== target && sourceHero.team !== target.team) lastFightTime = gameTime;
-  if(target.onlinePlayerId && sourceHero && sourceHero.isOnlineReplicatedCast) return;
-  if(target.onlinePlayerId && sourceHero && sourceHero.isPlayer && sourceHero.team === target.team) return;
+  if(NET.on && !NET.mayHurt(target, source)) return;
   if(isBuilding(target) && source && Number.isInteger(source.team) && source.team === target.team) return;
   if(target.invulnerable || target.windTimer > 0) return;
   /* Blade Fury блокирует заклинания, но не обычные физические атаки. */
@@ -3207,7 +3186,7 @@ function applyDamage(target, amount, source){
   }
   const reflect = target.buffs && target.buffs.find(buff => buff.type === 'mageReflect');
   if(reflect && sourceHero && sourceHero.team !== target.team && source && !source.attack){
-    applyDamage(sourceHero, amount * reflect.val, {team:target.team, source:target, magic:true});
+    applyDamage(sourceHero, amount * reflect.val, {team:target.team, source:target, magic:true, netLocal:true});
     fxRing(target.x, target.y, 105, '#d58cff', 0.35);
   }
   noteStructureAttack(target, source, false);
@@ -3239,31 +3218,13 @@ function applyDamage(target, amount, source){
   if(isAttackHit && sourceHero && sourceHero.def && sourceHero.def.id==='virsudi' &&
      target.type==='hero' && !target.isIllusion && target.team!==sourceHero.team)
     applyVirsudiEssenceShift(sourceHero,target);
-  if(isStructure(target) && target.isServerAuthoritative && window.__shadowOnlineMatch){
-    const onlineSocket = window.__shadowOnlineSocket;
-    if(onlineSocket && onlineSocket.connected && sourceHero && sourceHero.isPlayer &&
-       sourceHero.onlinePlayerId === onlineSocket.id && sourceHero.team !== target.team){
-      onlineSocket.emit('playerDamage',{towerId:target.id,amount:dmg});
-    } else if(onlineSocket && onlineSocket.connected && sourceHero && sourceHero.isHostedBot && sourceHero.team !== target.team){
-      onlineSocket.emit('botProxy',{botId:sourceHero.onlinePlayerId,type:'damage',payload:{towerId:target.id,amount:dmg}});
-    }
-    return;
-  }
-  const onlineSocket = window.__shadowOnlineSocket;
-      const onlineSourceTeam = sourceHero ? sourceHero.team : source && source.team;
-      if(onlineSocket && onlineSocket.connected && target.onlinePlayerId && onlineSourceTeam === 0 &&
-        onlineSocket.id !== target.onlinePlayerId && !target.isHostedBot){
-    onlineSocket.emit('playerDamage',{targetId:target.onlinePlayerId,amount:dmg});
-  } else if(onlineSocket && onlineSocket.connected && sourceHero && sourceHero.isHostedBot && target.type === 'hero' &&
-        target.onlinePlayerId && !target.isHostedBot && target.onlinePlayerId !== onlineSocket.id && sourceHero.team !== target.team){
-    onlineSocket.emit('botProxy',{botId:sourceHero.onlinePlayerId,type:'damage',payload:{targetId:target.onlinePlayerId,amount:dmg}});
-  }
   if(sourceHero && sourceHero.type === 'hero' && sourceHero.team !== target.team && target.type === 'hero'){
     target.damageContributors.set(sourceHero, (target.damageContributors.get(sourceHero) || 0) + dmg);
   }
   if(sourceHero && sourceHero.team !== target.team && sourceHero.inventory && (sourceHero.inventory.some(i => i && i.id === 'satanic') || heroHasItem(sourceHero,'titanHeart') || newItemMax(sourceHero,'lifesteal') > 0) && source && source.attack){
     sourceHero.hp = Math.min(sourceHero.maxHp, sourceHero.hp + dmg * Math.max(heroHasItem(sourceHero,'satanic') ? SHOP_ITEMS.satanic.lifesteal : 0, heroHasItem(sourceHero,'titanHeart') ? SHOP_ITEMS.titanHeart.lifesteal : 0, newItemMax(sourceHero,'lifesteal')));
   }
+  if(NET.on && NET.hurt(target, dmg, sourceHero, source)) return;
   target._hpBeforeHit = target.hp;
   let shieldAbsorbed = 0;
   if(target.shieldHp > 0 && dmg > 0){
@@ -5369,7 +5330,7 @@ class Unit {
     const d=Math.hypot(t.x-this.x, t.y-this.y);
     /* 0.10.7.1: линия видимости нужна только когда цель в радиусе атаки — раньше считалась каждый кадр и для далёких целей */
     if(d <= this.getAttackRange() + t.radius){
-      if((this.type==='tower' || this.type==='creep') && hasTreeCover(this,t)) return;
+      if(this.type==='tower' && hasTreeCover(this,t)) return;
       if(this.atkCd<=0){
         this.atkCd = this.getAttackTime() * (this.attackSlowT > 0 ? 1 + (this.attackSlow || 0.35) : 1);
         this.facing = Math.atan2(t.y-this.y, t.x-this.x);
@@ -5407,8 +5368,8 @@ class Unit {
             if(Math.random() < Math.min(0.55, 0.20 + headshotLevel * 0.075)){
               shotDamage += 42 + headshotLevel * 28;
               shotSource.headshot = true;
-              shotSource.headshotSlow = 0.24 + headshotLevel * 0.045;
-              shotSource.headshotAttackSlow = 0.28 + headshotLevel * 0.055;
+              shotSource.headshotSlow = 0.15 + headshotLevel * 0.03;
+              shotSource.headshotAttackSlow = 0.12 + headshotLevel * 0.03;
               shotSource.headshotSlowDuration = 0.8 + headshotLevel * 0.1;
               addText(t.x,t.y-t.radius-18,isSniperInferno(this)?'🔥 HEADSHOT':'HEADSHOT',isSniperInferno(this)?'#ff9a3c':'#ffe6a3',0.65,13); playSynthSfx('crit', {volume:(this===playerHero||t===playerHero)?1:0.6});
             }
@@ -5704,7 +5665,7 @@ class NeutralCreep extends Unit {
 const ROSHAN_SPAWN_TIME = 180, ROSHAN_RESPAWN = 300, ROSHAN_REWARD = 1500, AEGIS_TIME = 60;
 let roshanUnit = null, roshanLair = null, roshanSpawned = false;
 function getRoshanLair(){
-  if(roshanLair) return roshanLair;
+  return roshanLair || (roshanLair = {x:MAP_LAYOUT.lair.x, y:MAP_LAYOUT.lair.y});
   /* точка на реке (диагональ карты) дальше всего от линий, баз и лагерей */
   let best={x:WORLD/2,y:WORLD/2,score:-1};
   for(let t=0.3;t<=0.7;t+=0.01){
@@ -5723,6 +5684,7 @@ function spawnRoshan(){
   const r=new NeutralCreep(lair.x,lair.y,'roshan');
   r.radius=54; r.speed=105; r.maxHp=r.hp=6500; r.dmg=120; r.atkRange=150; r.atkTime=1.5; r.armor=12;
   r.xpValue=600; r.vision=700; r.aggroRange=360; r.hpRegen=6; r.isRoshan=true;
+  r.nid=49;
   units.push(r); roshanUnit=r; roshanSpawned=true;
   killStreakBanner={text:'РОШАН ПОЯВИЛСЯ',color:'#ffb347',t:3.2,scale:1.1};
   addText(lair.x,lair.y-110,'РОШАН','#ffb347',2.0,24);
@@ -5744,7 +5706,7 @@ function updateRoshan(dt){
   if(roshanUnit && !units.includes(roshanUnit)) roshanUnit=null;
   if(!roshanSpawned && !roshanUnit && gameTime>=ROSHAN_SPAWN_TIME) spawnRoshan();
   const r=roshanUnit;
-  if(r && r.dead){
+  if(r && r.dead && !(NET.on && !NET.host)){
     r.respawnTimer-=dt;
     if(r.respawnTimer<=0){
       r.dead=false; r.hp=r.maxHp; r.x=r.homeX; r.y=r.homeY; r.attackTarget=null; r.moveTarget=null;
@@ -5761,38 +5723,12 @@ function updateRoshan(dt){
   }
 }
 
-const NEUTRAL_CAMPS = [
-  [{x:1100,y:1100},{x:1170,y:1170},{x:1030,y:1170},{x:1100,y:1240}],
-  [{x:2500,y:2500},{x:2570,y:2570},{x:2430,y:2570},{x:2500,y:2640}],
-  [{x:900,y:1500},{x:970,y:1570},{x:830,y:1570},{x:900,y:1640}],
-  [{x:2700,y:2100},{x:2770,y:2170},{x:2630,y:2170},{x:2700,y:2240}],
-  [{x:1200,y:1700},{x:1270,y:1770},{x:1130,y:1770},{x:1200,y:1840}],
-  [{x:2400,y:1900},{x:2470,y:1970},{x:2330,y:1970},{x:2400,y:2040}],
-  /* 0.9.9.0: шесть новых лагерей (симметричные пары для обеих половин леса) */
-  [{x:1600,y:1000},{x:1670,y:1070},{x:1530,y:1070},{x:1600,y:1140}],
-  [{x:2000,y:2600},{x:2070,y:2670},{x:1930,y:2670},{x:2000,y:2740}],
-  [{x:1000,y:2100},{x:1070,y:2170},{x:930,y:2170},{x:1000,y:2240}],
-  [{x:2600,y:1500},{x:2670,y:1570},{x:2530,y:1570},{x:2600,y:1640}],
-  [{x:2100,y:900},{x:2170,y:970},{x:2030,y:970},{x:2100,y:1040}],
-  [{x:1500,y:2700},{x:1570,y:2770},{x:1430,y:2770},{x:1500,y:2840}]
-];
+const CAMP_OFF = [[0,0],[74,30],[-70,36],[8,84]];
+const NEUTRAL_CAMPS = MAP_LAYOUT.camps.map(c => CAMP_OFF.slice(0, c.kinds.length).map(([dx,dy]) => MAP_LAYOUT.raw({x:c.x+dx, y:c.y+dy})));
 /* Состав лагерей: первые шесть — как раньше, новые — с лесными крипами 0.9.9.0 */
-const NEUTRAL_CAMP_KINDS = {
-  6:['alpha','wolf','wolf','small'],  7:['alpha','wolf','wolf','small'],
-  8:['shaman','slime','slime','satyr'], 9:['shaman','slime','slime','satyr'],
-  10:['big','shaman','small','slime'], 11:['big','shaman','small','slime']
-};
+const NEUTRAL_CAMP_KINDS = MAP_LAYOUT.camps.map(c => c.kinds);
 
-const DECORATIVE_HOUSES = [
-  {x:820,y:2380,s:1.0,roof:'#8e4d3e',wall:'#c28b58'},
-  {x:1080,y:760,s:0.82,roof:'#456b72',wall:'#b7a16a'},
-  {x:1580,y:560,s:0.9,roof:'#7b4f75',wall:'#c79568'},
-  {x:2380,y:860,s:0.95,roof:'#6c5c39',wall:'#c7a765'},
-  {x:2860,y:1740,s:1.1,roof:'#754a39',wall:'#b57e51'},
-  {x:2960,y:2520,s:0.88,roof:'#3e6470',wall:'#b99463'},
-  {x:2220,y:2980,s:1.0,roof:'#765b35',wall:'#c89b60'},
-  {x:1420,y:2980,s:0.78,roof:'#684c78',wall:'#b68d69'}
-];
+const DECORATIVE_HOUSES = [];
 
 const MAP_SCALE = 1.846;
 let mapScaled = false;
@@ -5841,7 +5777,7 @@ function spawnNeutralCamps(){
       const custom = NEUTRAL_CAMP_KINDS[campIndex];
       const kind = custom ? custom[i] : (i === 0 ? 'big' : (i === 1 ? 'small' : (i === 2 ? 'wolf' : 'satyr')));
       const neutral = new NeutralCreep(camp[i].x, camp[i].y, kind);
-      neutral.campIndex = campIndex;
+      neutral.campIndex = campIndex; neutral.nid = 50 + campIndex*6 + i;
       units.push(neutral);
     }
   }
@@ -6363,21 +6299,18 @@ function spawnPassiveIllusion(hero, target){
 }
 
 /* Бой башни. Цель — ближайший к башне враг в радиусе (крипы, герои, призванные).
-   Офлайн башня бьёт всех сама. Онлайн героев бьёт сервер (иначе урон задвоится),
-   а крипы живут на клиенте — их бьёт эта функция; если сервер только что стрелял
-   по герою, башня занята и по крипам в этот момент не стреляет. */
+   В онлайне стреляет только хост мира и рассылает выстрелы остальным. */
 function towerCombatTick(tw, dt){
+  if(NET.on && !NET.host) return;                        /* онлайн: башнями управляет хост мира, остальным приходит событие выстрела */
   tw.fireCd = Math.max(0, (tw.fireCd || 0) - dt);
   if(tw.fireCd > 0) return;
-  const online = onlineMatchActive;
-  if(online && gameTime - (tw.netShotT === undefined ? -99 : tw.netShotT) < tw.atkTime) return;
   let best = null, bestD = Infinity;
   for(const o of units){
     if(!o || o.dead || o.hp <= 0 || o.team === tw.team || (o.team !== 0 && o.team !== 1)) continue;
     if(isBuilding(o) || o.invulnerable) continue;
     const isHero = o.type === 'hero';
     if(!isHero && o.type !== 'creep' && !o.summonKind) continue;
-    if(isHero && (online || isHiddenFrom(o, tw.team))) continue;
+    if(isHero && isHiddenFrom(o, tw.team)) continue;
     const d = Math.hypot(o.x - tw.x, o.y - tw.y);
     if(d - (o.radius || 0) > tw.atkRange) continue;
     if(d < bestD){ bestD = d; best = o; }
@@ -6386,6 +6319,7 @@ function towerCombatTick(tw, dt){
   tw.fireCd = tw.atkTime;
   tw.facing = Math.atan2(best.y - tw.y, best.x - tw.x);
   towerFireBolt({id:tw.id, angle:tw.facing, team:tw.team}, best);
+  if(NET.on) NET.towerShot(tw, best);
   applyDamage(best, tw.dmg, {team:tw.team, source:tw, type:'tower', attack:true, towerShot:true});
 }
 
@@ -6429,11 +6363,12 @@ class Barracks extends Unit {
   constructor(team, lane, x, y){
     super({x,y,team,radius:34,speed:0,hp:Math.round(2800 * (gameModeCfg().structHpMul || 1)),dmg:0,atkRange:0,armor:14,vision:850,type:'barracks',xpValue:260});
     this.lane = lane;
+    this.id = 'rax:' + team + ':' + lane;
     this.spawnTimer = 5 + lane*2;
   }
   update(dt){
     this.tickTimers(dt);
-    if(this.dead) return;
+    if(this.dead || prematchTime > 0 || (NET.on && !NET.host)) return;
     this.spawnTimer -= dt;
     if(this.spawnTimer <= 0){
       this.spawnTimer = 14;
@@ -6447,86 +6382,7 @@ class Barracks extends Unit {
   }
 }
 
-function createMapTrees(){
-  trees = [];
-  const barracks = [
-    ...barracksSpots(0),
-    ...barracksSpots(1)
-  ];
-  const canPlaceTree = (treeX, treeY, laneClearance=150) => {
-    if(pointSegmentDistance(treeX,treeY,90,90,WORLD-90,WORLD-90) < 300) return false;   /* 0.8.3: река (шире 480) без деревьев */
-    if(barracks.some(spot => Math.hypot(spot.x-treeX, spot.y-treeY) < 210)) return false;
-    for(const lane of LANES) for(let i=1;i<lane.length;i++){
-      if(pointSegmentDistance(treeX,treeY,lane[i-1].x,lane[i-1].y,lane[i].x,lane[i].y)<laneClearance) return false;
-    }
-    return true;
-  };
-  const spots = [
-    [760,2680],[980,2500],[1180,2200],[1460,2380],[1760,2740],[2080,2360],[2320,2020],
-    [2600,1740],[2820,1460],[3060,1080],[620,2240],[420,1980],[340,1420],[820,1080],
-    [1120,720],[1480,520],[2040,620],[2440,820],[2860,620],[3260,980],[3260,2460],
-    [2920,2860],[2500,3180],[2040,3020],[1480,3260],[1040,3040]
-  ];
-  for(const [rawX,rawY] of spots){
-    const {x,y}=mapPoint(rawX,rawY);
-    const addTree = (treeX, treeY) => {
-      if(canPlaceTree(treeX, treeY)) trees.push({x:treeX,y:treeY,radius:24,kind:['pine','broadleaf','crystal','birch','autumn'][Math.floor(Math.random()*5)]});
-    };
-    addTree(x,y); addTree(x+72,y-48); addTree(x-54,y+62);
-  }
-  for(let x=140; x<WORLD-140; x+=105){
-    for(let y=140; y<WORLD-140; y+=130){
-      if((x+y)%420 !== 0) continue;
-      const nearBase = BASES.some(base => Math.hypot(base.x-x, base.y-y) < 520) || inBaseArea(x, y);
-      if(!nearBase) {
-        const treeX = x + ((x*y)%70) - 35;
-        const treeY = y + ((x+y)%70) - 35;
-        if(canPlaceTree(treeX, treeY)) trees.push({x:treeX,y:treeY,radius:24,kind:['pine','broadleaf','crystal','birch','autumn'][Math.floor(Math.random()*5)]});
-      }
-    }
-  }
-  for(let rawX=520; rawX<=3300; rawX+=360){
-    for(let rawY=520; rawY<=3300; rawY+=360){
-      const center=mapPoint(rawX,rawY);
-      const nearBase=BASES.some(base=>Math.hypot(base.x-center.x,base.y-center.y)<500) || inBaseArea(center.x, center.y);
-      const nearLane=LANES.some(lane=>lane.some(point=>Math.hypot(point.x-center.x,point.y-center.y)<210));
-      if(nearBase || nearLane) continue;
-      for(let i=0;i<6;i++){
-        const angle=i*Math.PI*2/5;
-        const treeX=center.x+Math.cos(angle)*85;
-        const treeY=center.y+Math.sin(angle)*70;
-        if(canPlaceTree(treeX, treeY, 95)) trees.push({x:treeX,y:treeY,radius:24,kind:['pine','broadleaf','crystal','birch','autumn'][Math.floor(Math.random()*5)]});
-      }
-    }
-  }
-  for(const camp of NEUTRAL_CAMPS){
-    const center=camp[0];
-    /* Раньше тут было плотное кольцо из 8 деревьев (шаг 45°) — зазор между соседними
-       стволами был у́же радиуса героя, и, если блинкнуть внутрь, выбраться назад
-       было физически невозможно. Теперь деревьев меньше и кольцо шире, так что
-       между любыми двумя соседними стволами всегда остаётся проходимый зазор. */
-    const RING_TREES = 5;
-    const RING_RADIUS = 158;
-    for(let i=0;i<RING_TREES;i++){
-      const angle=i*(Math.PI*2/RING_TREES) + campIndexOf(camp)*0.35;
-      const treeX=center.x+Math.cos(angle)*RING_RADIUS;
-      const treeY=center.y+Math.sin(angle)*RING_RADIUS;
-      const nearBase=BASES.some(base=>Math.hypot(base.x-treeX,base.y-treeY)<650) || inBaseArea(treeX, treeY);
-      if(!nearBase && canPlaceTree(treeX, treeY, 120)) trees.push({x:treeX,y:treeY,radius:24,kind:['pine','broadleaf','crystal','birch','autumn'][Math.floor(Math.random()*5)]});
-    }
-  }
-  trees = trees.filter(tr => pointSegmentDistance(tr.x,tr.y,90,90,WORLD-90,WORLD-90) >= 290);
-  /* Оба леса используют одинаковые силуэты; цвет и вариант задаются координатами. */
-  for(const tree of trees){
-    if(isDireSide(tree.x, tree.y)){
-      tree.kind = 'dire';
-      tree.v = Math.abs(Math.floor(tree.x*7 + tree.y*13)) % DIRE_TREE_VARIANTS;
-    } else {
-      tree.kind = 'radiant';
-      tree.v = Math.abs(Math.floor(tree.x*7 + tree.y*13)) % DIRE_TREE_VARIANTS;
-    }
-  }
-}
+function createMapTrees(){ trees = MAP_LAYOUT.makeTrees(); if(window.Terrain3D) Terrain3D.treesChanged(); }
 
 /* ===== Деревья обеих сторон: ветви и кроны рисуются в кэшируемые спрайты ===== */
 const DIRE_TREE_VARIANTS = 8;
@@ -6706,13 +6562,13 @@ const RUNE_TYPES = [
   {type:'haste', name:'УСКОРЕНИЕ', color:'#ffe066', duration:25},
   {type:'regen', name:'РЕГЕНЕРАЦИЯ', color:'#72e6a5', duration:25}
 ];
-const RUNE_SPOTS = [{x:2140,y:1770},{x:2160,y:2530}];
+const RUNE_SPOTS = MAP_LAYOUT.runes.map(MAP_LAYOUT.raw);
 
 function spawnRunes(){
   for(const spot of RUNE_SPOTS){
     const point=mapPoint(spot.x,spot.y);
     if(runes.some(rune=>Math.hypot(rune.x-point.x,rune.y-point.y)<20)) continue;
-    const def=RUNE_TYPES[Math.floor(Math.random()*RUNE_TYPES.length)];
+    const def=RUNE_TYPES[NET.on ? (NET.seed + Math.floor(gameTime/120)*7 + RUNE_SPOTS.indexOf(spot)*3) % RUNE_TYPES.length : Math.floor(Math.random()*RUNE_TYPES.length)];
     runes.push({x:point.x,y:point.y,...def,pulse:0,age:0});
   }
 }
@@ -6722,6 +6578,7 @@ function updateRunes(dt){
     rune.pulse += dt; rune.age = (rune.age||0) + dt;
     for(const hero of heroes){
       if(hero.dead || Math.hypot(hero.x-rune.x,hero.y-rune.y)>55) continue;
+      if(NET.on && !NET.rune(hero, rune)) continue;
       hero.addBuff({type:rune.type,t:rune.duration,val:1,name:rune.name});
       if(rune.type==='regen') hero.hp=Math.min(hero.maxHp,hero.hp+hero.maxHp*0.25);
       addText(hero.x,hero.y-65,rune.name,rune.color,1.3,16);
@@ -6733,16 +6590,7 @@ function updateRunes(dt){
   }
 }
 
-function barracksSpots(team){
-  const spots = team===0
-    ? [{x:720,y:2880,lane:0},{x:510,y:2700,lane:1},{x:900,y:3120,lane:2}]
-    : [{x:2870,y:730,lane:0},{x:2860,y:498,lane:1},{x:2980,y:620,lane:2}];
-  return spots.map(spot => {
-    const p=mapPoint(spot.x,spot.y);
-    const lanePoint=snapToLane(spot.lane,p.x,p.y);
-    return {...lanePoint,lane:spot.lane};
-  });
-}
+function barracksSpots(team){ return MAP_LAYOUT.barracks[team].map(b => ({x:b.x, y:b.y, lane:b.lane})); }
 
 /* =========================================================
    ИНВОКЕР-СПЕЛЛЫ (для Гриши)
@@ -8539,8 +8387,6 @@ function applyVirsudiEssenceShift(hero,target){
   fxRing(target.x,target.y,32,'#9deaff',0.22);
   addText(target.x,target.y-target.radius-18,'−1 СИЛА • ЛОВКОСТЬ • ИНТ','#9deaff',0.8,12);
   }
-  if(hero===playerHero && typeof window.__shadowOnlineSkillCast==='function')
-    window.__shadowOnlineSkillCast(hero,2,'virsudiE',target.x,target.y);
 }
 
 function reginaLandingImpact(h, x, y, damage, radius, stun, label, color='#ff8bb1'){
@@ -9751,7 +9597,7 @@ class Hero extends Unit {
       for(const key of Object.keys(this.spellCooldowns)) this.spellCooldowns[key] = Math.max(0, this.spellCooldowns[key] - dt);
       this.respawnTimer = Math.max(0,this.respawnTimer-dt);
       /* Онлайн: герой возрождается только по команде сервера (иначе мгновенный респавн и двойной счёт смертей) */
-      if(this.respawnTimer <= 0 && (!onlineMatchActive || this.onlineRespawnOk)){
+      if(this.respawnTimer <= 0 && (!NET.on || NET.owns(this) || this.onlineRespawnOk)){
         this.dead = false;
         if(this === playerHero) playSynthSfx('respawn');
         this.hp = this.maxHp; this.mp = this.maxMp;
@@ -9773,7 +9619,7 @@ class Hero extends Unit {
         if(this.bikeSpeedBoost){ this.speed-=this.bikeSpeedBoost; this.bikeSpeedBoost=0; }
         if(controlledUnit===this) controlledUnit=playerHero;
         if(this.def.id === 'grisha') applyOrbBuffs(this);
-        if(!onlineMatchActive) this.deaths++;
+        if(!NET.on) this.deaths++;
         fxRing(this.x, this.y, 160, '#ffffff', 0.9);
       }
       return;
@@ -9975,7 +9821,7 @@ class Hero extends Unit {
   }
 }
 
-function gainXp(hero, amount){ if(hero && !hero.dead) hero.gainXp(amount); }
+function gainXp(hero, amount){ if(hero && !hero.dead && (!NET.on || NET.owns(hero))) hero.gainXp(amount); }
 
 /* 0.9.9.6: АРКАНА Снайпера «Пламенный стрелок» — только визуальный огненный стиль атаки и скиллов, механики не меняются. */
 function isSniperInferno(h){ return !!(h && h.def && h.def.id==='sniper' && baseSkin(h.skinId)==='sniperInferno'); }
@@ -10162,8 +10008,7 @@ function castSkill(hero, slot, tx, ty){
       if(hero.def && hero.def.id === 'earthshaker' && !def.passive){
         triggerAftershockPulse(hero);
       }
-      if(hero === playerHero && typeof window.__shadowOnlineSkillCast === 'function')
-        window.__shadowOnlineSkillCast(hero,slot,s.id,tx,ty);
+      if(NET.on) NET.cast(hero, slot, s, tx, ty);
     }
   }
   catch(err){ console.error('Ошибка каста:', err); }
@@ -10207,7 +10052,6 @@ function tryBuyback(){
   const st = buybackState(h);
   if(!st.ok){ playSynthSfx('deny'); return; }
   buybackPending = now;
-  if(onlineMatchActive && typeof onlineBuybackRequest === 'function' && onlineBuybackRequest(h)) return;  /* ждём подтверждения сервера */
   buybackPending = 0;
   buybackFinish(h, st.cost);
 }
@@ -10266,7 +10110,11 @@ function drawBuybackFlash(){
 function flashMsg(hero, msg){
   if(hero === playerHero && msg) playSynthSfx('deny');
   if(shopFx.capture && hero === playerHero) shopFx.capture.msg = msg;
+  if(hero !== playerHero) return;                       /* подсказки «мало маны / КД» — только про своего героя */
+  const last = texts[texts.length-1];
+  if(last && last.msg === msg && last.t < 0.5) return;
   addText(hero.x, hero.y - 70, msg, '#ff8080', 1.2, 15);
+  if(texts.length) texts[texts.length-1].msg = msg;
 }
 
 /* ===== 0.9.5.5: эволюция крипов по ходу матча =====
@@ -10294,12 +10142,16 @@ function applyCreepEvolution(creep, stage){
   creep.hp = creep.maxHp;
   creep.dmg = creep.dmg * (1 + (evo.dmg - 1) * k);
 }
-function spawnWave(){
+function waveAdvance(){
   waveCount++;
   const stage = creepEvolutionStage(waveCount);
   if(stage > 0 && waveCount === CREEP_EVOLUTION[stage].from){
     evolutionBanner = {text:CREEP_EVOLUTION[stage].banner, color:CREEP_EVOLUTION[stage].color, t:3.2};
   }
+  return stage;
+}
+function spawnWave(){
+  const stage = waveAdvance();
   for(const team of [0,1]){
     for(let lane=0; lane<3; lane++){
       const offsets = [
@@ -10745,7 +10597,7 @@ function updateDraft(dt){
 function startGame(playerIndex, draftPicks=null){
   playSynthSfx('heroPick');
   lastMatchStart = {idx:playerIndex, picks:draftPicks ? draftPicks.slice() : null};
-  onlineMatchActive = false;
+  onlineMatchActive = false; NET.on = false; NET.host = true; mapOrientationReset();
   stopMenuMusic();
   MID_PUSH_TIME = gameModeCfg().midPushTime;
   units=[]; heroes=[]; projectiles=[]; aoes=[]; walls=[]; trees=[]; fxs=[]; particles=[]; texts=[]; dmgNums=[]; runes=[]; RuneVisuals.clear(); RoshanVisuals.clear(); mo3giMines=[]; olexTurrets=[]; olexZones=[]; grassBends=[]; towerFx=[]; towerBolts=[]; towerRuins=[];
@@ -10846,6 +10698,15 @@ function startGame(playerIndex, draftPicks=null){
 }
 
 let structuresSwapped = false;
+/* Матч за Тьму меняет базы/линии местами для локального игрока. Перед каждым новым матчем возвращаем исходный вид,
+   иначе второй матч подряд начинался с перепутанными базами. */
+function mapOrientationReset(){
+  if(!structuresSwapped) return;
+  structuresSwapped = false;
+  [BASES[0],BASES[1]] = [BASES[1],BASES[0]];
+  for(const lane of LANES) lane.reverse();
+  for(const tower of TOWER_SPOTS) tower.team = 1-tower.team;
+}
 function orientOnlineMapForTeam(globalTeam){
   if(globalTeam !== 1) return;
   structuresSwapped = true;
@@ -10867,6 +10728,7 @@ function orientOnlineMapForTeam(globalTeam){
    мгновенно повышать уровень и восстанавливать HP/ману/КД.
    ========================================================= */
 function startTestMode(playerIndex){
+  onlineMatchActive = false; NET.on = false; NET.host = true; mapOrientationReset();
   MID_PUSH_TIME = GAME_MODES.turbo.midPushTime;
   stopMenuMusic();
   units=[]; heroes=[]; projectiles=[]; aoes=[]; walls=[]; trees=[]; fxs=[]; particles=[]; texts=[]; dmgNums=[]; runes=[]; RuneVisuals.clear(); RoshanVisuals.clear(); mo3giMines=[]; olexTurrets=[]; olexZones=[]; grassBends=[]; towerFx=[]; towerBolts=[]; towerRuins=[];
@@ -12109,7 +11971,7 @@ function updateCore(dt){
 
   if(!pre){
     waveTimer -= dt;
-    if(waveTimer <= 0){ waveTimer = WAVE_INTERVAL; if(!testMode) spawnWave(); }
+    if(waveTimer <= 0){ waveTimer += WAVE_INTERVAL; if(!testMode){ if(NET.on && !NET.host) waveAdvance(); else spawnWave(); } }
   }
   pX();
 
@@ -12142,6 +12004,7 @@ function updateCore(dt){
   pB('s_creeps');
   for(const u of units){
     if(u.type === 'neutral' && u.dead && !u.isRoshan){
+      if(NET.on && !NET.host) continue;
       u.respawnTimer -= dt;
       if(u.respawnTimer <= 0){
         u.dead = false; u.hp = u.maxHp; u.x = u.homeX; u.y = u.homeY;
@@ -12149,6 +12012,7 @@ function updateCore(dt){
       }
     }
     if(u.type==='hero'||u.dead) continue;
+    if(NET.on && !NET.host && u.nid){ NET.puppet(u, dt); continue; }
     u.update(dt);
   }
   pX();
@@ -12807,6 +12671,11 @@ function updateWards(dt){
 
 /* ---- рендер ---- */
 function drawWardTotem(x, y, t, o){
+  if(window.Terrain3D && Terrain3D.on && window.World3D && World3D.on){
+    const a = o.alpha == null ? 1 : o.alpha, k = o.scale || 1;
+    ctx.save(); ctx.globalAlpha = a; Terrain3D.ward(ctx, x, y, k); ctx.globalCompositeOperation = 'lighter';
+    Terrain3D.light(ctx, x, y - 54*k, 46*k, '110,220,255', a*(0.55 + 0.2*Math.sin(t*3 + x))); ctx.restore(); return;
+  }
   const alpha = o.alpha == null ? 1 : o.alpha, sc = o.scale || 1, lite = fxl() >= 3;
   const bob = Math.sin(t*2.1 + x*0.01)*3.5, glow = 0.75 + 0.25*Math.sin(t*3.0 + y*0.01);
   ctx.save();
@@ -13254,8 +13123,6 @@ canvas.addEventListener('mousedown', e => {
       }
       if(isBuilding(tgt) && !canDamageStructure(tgt, null, true)){
         addText(tgt.x, tgt.y - 58, structureBlockReason(tgt), '#ffcc70', 1.4, 14);
-      } else if(typeof window.__shadowOnlineAttackTarget === 'function'){
-        window.__shadowOnlineAttackTarget(tgt);
       }
     } else if(tgt && !tgt.dead){
       inspectUnit = tgt;
@@ -13266,7 +13133,6 @@ canvas.addEventListener('mousedown', e => {
         u.moveTarget = {x:clamp(w.x+Math.cos(a)*r,60,WORLD-60), y:clamp(w.y+Math.sin(a)*r,60,WORLD-60)};
       });
       if(control === playerHero) gollyOnMoveClick();
-      if(typeof window.__shadowOnlineClearTarget === 'function') window.__shadowOnlineClearTarget();
       fxRing(w.x, w.y, 26, '#7fffa0', 0.35);
     }
   }
@@ -14728,6 +14594,7 @@ function drawDarkAncientModel(r, t){
 }
 
 function drawStructureModel(u, col){
+  if(window.Terrain3D && Terrain3D.on){ Terrain3D.structure(u); return; }
   const t = gameTime || performance.now() / 1000;
   const light = (u.team === 0) !== structuresSwapped;
   /* цветное кольцо у основания — чтобы команду было видно с первого взгляда */
@@ -14975,6 +14842,16 @@ function drawStatusFx(u){
   ctx.restore();
 }
 
+/* 0.11.0: картинка юнита — из атласа видеокарты (js/render/gl-models.js), без неё — прежние спрайты */
+function drawSpr3D(s, x, y){
+  if(s.gl){ ctx.drawImage(s.canvas, s.sx, s.sy, s.sw, s.sh, x, y, s.w, s.h); return; }
+  ctx.drawImage(s.canvas, x, y, s.w, s.h);
+}
+function unitSprite3D(u, def, radius, fa, time, anim){
+  if(window.World3D && World3D.on){ const r = World3D.unit(u); if(r) return r; if(GLModels.ready(def)) return null; }
+  if(window.GLModels && GLModels.ok && !GLModels.soft) return null;
+  return Hero3D.battleSprite(def, radius, fa, time, anim);
+}
 function drawUnit(u){
   if(u.dead) return;
   if(u.invisible && u!==playerHero) return;
@@ -14993,7 +14870,7 @@ function drawUnit(u){
   const visualLift = arcLift || windLift || (u.liftTimer > 0 ? Math.sin((0.65-u.liftTimer)/0.65*Math.PI)*45 : 0);
   const walkableUnit = u.type !== 'tower' && u.type !== 'barracks' && u.type !== 'ancient';
   const strideAmt = walkableUnit ? Math.sin(u.walkPhase*Math.PI*2) : 0;
-  const walkBob = walkableUnit ? Math.abs(strideAmt) * Math.min(5, u.radius*0.2) * (u.moving?1:0) : 0;
+  const walkBob = window.World3D && World3D.on ? 0 : walkableUnit ? Math.abs(strideAmt) * Math.min(5, u.radius*0.2) * (u.moving?1:0) : 0;
   if(u.windTimer > 0 || u.nullifyTimer > 0) drawItemStatusFx(u, visualLift);
   ctx.save();
   ctx.translate(u.x, u.y - visualLift - walkBob);
@@ -15131,10 +15008,13 @@ function drawUnit(u){
     const pivotY = u.radius*0.7;
     ctx.translate(0, pivotY); ctx.scale(visScale, visScale); ctx.translate(0, -pivotY);
   }
+  const gpu3d = !!(window.World3D && World3D.on);
+  if(!gpu3d){
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
   ctx.ellipse(0, u.radius*0.75, u.radius*0.95, u.radius*0.45, 0, 0, Math.PI*2);
   ctx.fill();
+  }
   if(u.def && u.def.id==='tribupainer' && u.type==='hero'){
     if(u.tribuIncendiaryOn){
       ctx.save(); ctx.globalAlpha=0.55+Math.sin(gameTime*9)*0.15; ctx.strokeStyle='#ff6a24'; ctx.lineWidth=3;
@@ -15149,9 +15029,9 @@ function drawUnit(u){
       ctx.globalAlpha=0.4;
     }
   }
-  if(FX_3D && !perfLite() && !(u.type==='barracks' && window.drawBarracksModel)){ if(GFX.shadows) draw3DShadow(u); if(u.type==='tower'||u.type==='ancient'||u.type==='barracks') draw3DExtrude(u); }
+  if(FX_3D && !perfLite() && !gpu3d){ if(GFX.shadows) draw3DShadow(u); if(u.type==='tower'||u.type==='ancient'||u.type==='barracks') draw3DExtrude(u); }
 
-  if(walkableUnit && u.moving){
+  if(walkableUnit && u.moving && !gpu3d){
     const facing = u.facing || 0;
     const perp = facing + Math.PI/2;
     const strideLen = u.radius*0.55;
@@ -15190,7 +15070,7 @@ function drawUnit(u){
       if(!u._skinDefCache || u._skinDefCache.skinId !== u.skinId) u._skinDefCache = {...hd, skinId:u.skinId};
       spriteDef = u._skinDefCache;
     }
-    hero3dSpr = Hero3D.battleSprite(spriteDef, u.radius, fa, gameTime, anim3d);
+    hero3dSpr = unitSprite3D(u, spriteDef, u.radius, fa, gameTime, anim3d);
     if(hero3dSpr){
       const footY = u.radius*0.7;
       // 0.8.7: мягкая тень под ногами — боец «стоит» на земле, а не парит
@@ -15207,23 +15087,23 @@ function drawUnit(u){
       // выпад в сторону цели при атаке
       let lx = 0, ly = 0;
       if(u.isAttacking){
-        const lunge = Math.sin(Math.min(1,u.attackAnimProgress)*Math.PI) * u.radius*(anim3d ? 0.12 : 0.28);
+        const lunge = gpu3d ? 0 : Math.sin(Math.min(1,u.attackAnimProgress)*Math.PI) * u.radius*(anim3d ? 0.12 : 0.28);
         lx = Math.cos(fa)*lunge; ly = Math.sin(fa)*lunge*0.6;
       }
       if(u.bikeTimer > 0 && hd.id === 'mo3gi'){
         const bd = drawMilitaryBike(u, footY);       /* байк рисуется под всадником */
         ly -= u.radius*0.7; lx -= bd*u.radius*0.95;
       }
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax + lx, footY - hero3dSpr.ay + ly, hero3dSpr.w, hero3dSpr.h);
+      drawSpr3D(hero3dSpr, -hero3dSpr.ax + lx, footY - hero3dSpr.ay + ly);
     }
   }
   /* 0.8.4: 3D-монстры для лайновых и лесных крипов */
-  if(!hero3dSpr && !u.isRoshan && (u.type === 'creep' || u.type === 'neutral') && !portraitRenderMode && window.Hero3D && Hero3D.battleSprite){
-    const md = creepMonsterDef(u);
+  if(!hero3dSpr && (!u.isRoshan || gpu3d) && (u.type === 'creep' || u.type === 'neutral') && !portraitRenderMode && window.Hero3D && Hero3D.battleSprite){
+    const md = u.isRoshan ? {id:'mon_roshan', skinId:'t2'} : creepMonsterDef(u);
     if(md){
       let fa = u.facing || 0;
       if(u.isAttacking && u.attackTarget && u.attackTarget.alive) fa = Math.atan2(u.attackTarget.y-u.y, u.attackTarget.x-u.x);
-      hero3dSpr = Hero3D.battleSprite(md, u.radius, fa, gameTime, null);
+      hero3dSpr = unitSprite3D(u, md, u.radius, fa, gameTime, null);
       if(hero3dSpr){
         const footY = u.radius*0.7;
         ctx.save();
@@ -15232,14 +15112,14 @@ function drawUnit(u){
         ctx.restore();
         /* оживление спрайта: дыхание, покачивание при ходьбе, выпад при ударе */
         const breathe = Math.sin(gameTime*2.6 + u.x*0.013 + u.y*0.007) * 0.018;
-        const stride = u.moving ? Math.sin(u.walkPhase*Math.PI*2) : 0;
-        const sway = u.moving ? stride*0.09 : Math.sin(gameTime*1.7 + u.x*0.01)*0.02;
-        const squash = breathe + (u.moving ? Math.abs(stride)*0.035 : 0);
+        const stride = u.moving && !gpu3d ? Math.sin(u.walkPhase*Math.PI*2) : 0;
+        const sway = gpu3d ? 0 : u.moving ? stride*0.09 : Math.sin(gameTime*1.7 + u.x*0.01)*0.02;
+        const squash = gpu3d ? 0 : breathe + (u.moving ? Math.abs(stride)*0.035 : 0);
         let lx = 0, ly = 0, lean = 0;
         if(u.isAttacking){
           const ap = Math.sin(Math.min(1,u.attackAnimProgress)*Math.PI);
           lx = Math.cos(fa)*ap*u.radius*0.34; ly = Math.sin(fa)*ap*u.radius*0.2;
-          lean = Math.cos(fa)*ap*0.16;
+          lean = gpu3d ? 0 : Math.cos(fa)*ap*0.16;
         }
         ctx.save();
         ctx.translate(lx, footY + ly);
@@ -15247,7 +15127,7 @@ function drawUnit(u){
         ctx.scale(1 - squash*0.6, 1 + squash);
         /* клоны полупрозрачны для хозяина и его команды — враги видят их как обычного бойца */
         if(isIllusionClone(u) && playerHero && u.team === playerHero.team) ctx.globalAlpha *= 0.5;
-        ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
+        drawSpr3D(hero3dSpr, -hero3dSpr.ax, -hero3dSpr.ay);
         ctx.restore();
         if(isIllusionClone(u) && playerHero && u.team === playerHero.team){
           const sel = controlGroup.includes(u) || controlledUnit === u;
@@ -15267,14 +15147,14 @@ function drawUnit(u){
       if(u.isAttacking) anim3d = {kind:'attack', p:Math.min(1,u.attackAnimProgress)};
       else if(u.moving) anim3d = {kind:'walk', p:(u.walkPhase||0)%1};
     }
-    hero3dSpr = Hero3D.battleSprite(u.copyDef, u.radius, fa, gameTime, anim3d);
+    hero3dSpr = unitSprite3D(u, u.copyDef, u.radius, fa, gameTime, anim3d);
     if(hero3dSpr){
       const footY = u.radius*0.7;
       ctx.save();
       ctx.globalAlpha=0.5; ctx.strokeStyle=Hero3D.models && u.copyDef ? '#ffffff' : '#fff'; ctx.lineWidth=2;
       ctx.beginPath(); ctx.ellipse(0,footY,u.radius*1.05,u.radius*0.52,0,0,Math.PI*2); ctx.stroke();
       ctx.restore();
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
+      drawSpr3D(hero3dSpr, -hero3dSpr.ax, -hero3dSpr.ay);
     }
   }
   /* 0.10.1: псы Выселок — 3D-модель красного пса с шипами и ошейником цвета команды */
@@ -15287,12 +15167,12 @@ function drawUnit(u){
       if(u.isAttacking) anim3d = {kind:'attack', p:Math.min(1,u.attackAnimProgress)};
       else if(u.moving) anim3d = {kind:'walk', p:(u.walkPhase||0)%1};
     }
-    hero3dSpr = Hero3D.battleSprite(dd, u.radius*1.15, fa, gameTime, anim3d);
+    hero3dSpr = unitSprite3D(u, dd, u.radius*1.15, fa, gameTime, anim3d);
     if(hero3dSpr){
       const footY = u.radius*0.7;
       ctx.save(); ctx.globalAlpha=0.45; ctx.strokeStyle='#ff5a3a'; ctx.lineWidth=2;
       ctx.beginPath(); ctx.ellipse(0,footY,u.radius*1.0,u.radius*0.5,0,0,Math.PI*2); ctx.stroke(); ctx.restore();
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
+      drawSpr3D(hero3dSpr, -hero3dSpr.ax, -hero3dSpr.ay);
     }
   }
   /* 0.10.6.6: робот-преследователь Сенсированной — 3D-модель sense_robot с оранжевым свечением */
@@ -15305,13 +15185,13 @@ function drawUnit(u){
       if(u.isAttacking) anim3d = {kind:'attack', p:Math.min(1,u.attackAnimProgress)};
       else if(u.moving) anim3d = {kind:'walk', p:(u.walkPhase||0)%1};
     }
-    hero3dSpr = Hero3D.battleSprite(dd, u.radius*1.2, fa, gameTime, anim3d);
+    hero3dSpr = unitSprite3D(u, dd, u.radius*1.2, fa, gameTime, anim3d);
     if(hero3dSpr){
       const footY = u.radius*0.7;
       ctx.save(); ctx.globalAlpha=0.55+Math.sin((u.robotPulse||0)*8)*0.12; ctx.strokeStyle='#ffb347'; ctx.lineWidth=2.2;
       ctx.shadowColor='#ff8a2a'; ctx.shadowBlur=12;
       ctx.beginPath(); ctx.ellipse(0,footY,u.radius*1.1,u.radius*0.55,0,0,Math.PI*2); ctx.stroke(); ctx.restore();
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
+      drawSpr3D(hero3dSpr, -hero3dSpr.ax, -hero3dSpr.ay);
     }
   }
   /* 0.8.6: боевой дрон Мо3ги — настоящая 3D-модель FPV-дрона с боеприпасом (вместо плоского значка) */
@@ -15320,7 +15200,7 @@ function drawUnit(u){
     const brainDrone = !!(u.owner && u.owner.def && u.owner.def.id === 'mo3gi' && baseSkin(u.owner.skinId) === 'mo3giArcana');
     const dd = {id: brainDrone ? 'mon_drone_brain' : 'mon_drone', skinId:'t'+(u.team === 1 ? 1 : 0), color:'#ffffff'};
     const fa = u.facing || 0;
-    hero3dSpr = Hero3D.battleSprite(dd, u.radius, fa, gameTime, null);
+    hero3dSpr = unitSprite3D(u, dd, u.radius, fa, gameTime, null);
     if(hero3dSpr){
       const footY = u.radius*0.7;
       const ph = (u.dronePulse||0);
@@ -15336,7 +15216,7 @@ function drawUnit(u){
       ctx.save();
       ctx.translate(0, footY + bob);
       ctx.rotate(tilt*Math.cos(fa));
-      ctx.drawImage(hero3dSpr.canvas, -hero3dSpr.ax, -hero3dSpr.ay, hero3dSpr.w, hero3dSpr.h);
+      drawSpr3D(hero3dSpr, -hero3dSpr.ax, -hero3dSpr.ay);
       ctx.restore();
     }
   }
@@ -15344,8 +15224,8 @@ function drawUnit(u){
     /* тело уже нарисовано выше */
   } else if(u.type === 'tower' || u.type === 'ancient'){
     drawStructureModel(u, col);
-  } else if(u.type === 'barracks' && window.drawBarracksModel && drawBarracksModel(u)){
-    /* 0.10.8.2: новое здание казарм — js/render/barracks-model.js */
+  } else if(u.type === 'barracks' && window.Terrain3D && Terrain3D.on){
+    Terrain3D.structure(u);
   } else if(u.type === 'barracks'){
     const barracksGradient=ctx.createLinearGradient(-u.radius,-u.radius,u.radius,u.radius);
     barracksGradient.addColorStop(0,u.team===0?'#8fb8c4':'#a65e68');
@@ -17030,7 +16910,7 @@ function drawAmbientWorldInner(q){
   /* Магические объекты: логово Рошана и руны (только фиксированные точки) */
   { ctx.globalCompositeOperation='lighter';
     const spots=[]; try { const L=getRoshanLair(); if(L) spots.push({x:L.x,y:L.y,c:'#ff8a3c',r:150}); } catch(err) {}
-    for(const s of RUNE_SPOTS) spots.push({x:s.x,y:s.y,c:'#7fd8ff',r:48});
+    for(const s of MAP_LAYOUT.runes) spots.push({x:s.x,y:s.y,c:'#7fd8ff',r:48});
     for(const s of spots){
       if(s.x<x0-200||s.x>x1+200||s.y<y0-200||s.y>y1+200) continue;
       const tint=ambTint(s.c);
@@ -17158,7 +17038,7 @@ function drawWorldObjects(){
     }
     ctx.restore();
   }
-  for(const camp of NEUTRAL_CAMPS){
+  if(!(window.Terrain3D && Terrain3D.on)) for(const camp of NEUTRAL_CAMPS){
     const index=campIndexOf(camp);
     if(!units.some(unit=>unit.type==='neutral'&&unit.campIndex===index)) continue;
     const {x,y}=camp[0], pulse=1+Math.sin(gameTime*2.4+index)*0.06;
@@ -17278,19 +17158,24 @@ function drawWorldObjects(){
        unit.y+unit.radius>=viewTop && unit.y-unit.radius<=viewBottom) list.push(unit);
   }
   if(list.length > 1) list.sort(compareUnitsByY);
-  if(window.Hero3D) Hero3D.resetBudget();
+  if(window.World3D && World3D.on) World3D.prepass(list); else if(window.Hero3D) Hero3D.resetBudget();
   drawTowerRuins();
   const pdUn = pdT();
+  const t3 = window.Terrain3D && Terrain3D.on && World3D.on ? Terrain3D : null;
+  if(t3) t3.begin();
   for(let li = 0; li < list.length; li++){
     const u = list[li];
+    if(t3) t3.until(u.y);
     if((u.type === 'tower' || u.type === 'ancient') && (!u.alive || u.hp <= 0 || u.dead)) continue;
     drawUnitSafely(u);
   }
+  if(t3) t3.until(1e9);
   pdE('units', pdUn);
   drawTowerFx();
 
   for(const p of projectiles){
     if(!isWorldPointVisible(p.x,p.y,180)) continue;
+    if(!p.assassinate && window.SpellFX && SpellFX.projectile(p)) continue;
     try { drawAttackTrail(p); } catch(err) {}
     ctx.save();
     ctx.shadowBlur = 14; ctx.shadowColor = p.color;
@@ -20292,7 +20177,7 @@ function drawScoreboard(){
         ctx.fillText(String(Math.ceil(hero.respawnTimer || 0)), px + ps/2, py + ps/2 + 1);
       }
       /* имена */
-      const nick = hero === playerHero ? ((account.profile && account.profile.nick) || 'ТЫ') : (hero.onlinePlayerId ? 'Игрок' : 'Бот');
+      const nick = hero === playerHero ? ((account.profile && account.profile.nick) || 'ТЫ') : (hero.netNick || 'Бот');
       ctx.textAlign = 'left'; ctx.font = 'bold 13px Segoe UI, Arial'; ctx.fillStyle = dead ? '#9aa3ad' : '#fff';
       ctx.fillText(fit(hero.def.name, nameMaxW), nameX, cy + rowH/2 - 7);
       ctx.font = '10px Segoe UI, Arial'; ctx.fillStyle = mine ? '#ffd568' : 'rgba(255,255,255,0.5)';
@@ -20456,15 +20341,14 @@ const GFX_ROWS = [
   {key:'extras', label:'ДОП. ЭФФЕКТЫ (следы, ауры)', opts:['Минимум','Упрощённые','Полные']},
   {key:'shadows', label:'ТЕНИ ЮНИТОВ', opts:['Выкл','Вкл']},
   {key:'decor', label:'ДЕКОР. ОКРУЖЕНИЕ (туман)', opts:['Выкл','Вкл']},
-  {key:'fps', label:'ПОКАЗЫВАТЬ FPS', opts:['Выкл','Вкл']},
-  {key:'fpscap', label:'ЛИМИТ FPS', opts:['30','60','120','144','Нет']}
+  {key:'fps', label:'ПОКАЗЫВАТЬ FPS', opts:['Выкл','Вкл']}
 ];
-function gfxOpenPanel(){ gfxDraft = Object.assign({perf:clamp(perfLevel,0,2)}, GFX, {fpscap:Math.max(0, FPSCAP_OPTS.indexOf(FPSCAP.limit))}); gfxPanelOpen = true; }
+function gfxOpenPanel(){ gfxDraft = Object.assign({perf:clamp(perfLevel,0,2)}, GFX); gfxPanelOpen = true; }
 function gfxPresetOf(d){   /* какой пресет соответствует черновику (−1 — свои значения) */
   for(let i = 0; i < 3; i++){ const pv = GFX_PRESETS[i]; if(['particles','glow','extras','shadows','decor'].every(k => d[k] === pv[k])) return 2 - i; }
   return -1;
 }
-function gfxRowValue(row){ if(row.key === 'fpscap') return gfxDraft.fpscap; return row.key === 'preset' ? gfxPresetOf(gfxDraft) : (row.key === 'extras' ? 2 - gfxDraft.extras : gfxDraft[row.key]); }   /* extras хранится как 0 = полные, в панели порядок «Минимум → Полные» */
+function gfxRowValue(row){ return row.key === 'preset' ? gfxPresetOf(gfxDraft) : (row.key === 'extras' ? 2 - gfxDraft.extras : gfxDraft[row.key]); }   /* extras хранится как 0 = полные, в панели порядок «Минимум → Полные» */
 function gfxPanelLayout(panel){
   const top = panel.y + 92, bottom = panel.y + panel.h - 74;
   const rowH = clamp(Math.floor((bottom - top) / GFX_ROWS.length), 34, 52);
@@ -20479,20 +20363,18 @@ function gfxPanelClick(mx, my){
   const L = gfxPanelLayout(menuSettingsPanel());
   const inR = r => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
   for(const r of L.rows) for(const sg of r.segs) if(inR(sg)){
-    if(r.row.key === 'fpscap') gfxDraft.fpscap = sg.k;
-    else if(r.row.key === 'preset') Object.assign(gfxDraft, GFX_PRESETS[2 - sg.k], {perf:2 - sg.k, fps:gfxDraft.fps});
+    if(r.row.key === 'preset') Object.assign(gfxDraft, GFX_PRESETS[2 - sg.k], {perf:2 - sg.k, fps:gfxDraft.fps});
     else gfxDraft[r.row.key] = r.row.key === 'extras' ? 2 - sg.k : sg.k;
     return;
   }
   if(inR(L.apply)){ gfxApplyDraft(); return; }
-  if(inR(L.reset)){ Object.assign(gfxDraft, GFX_PRESETS[0], {perf:0, fps:0, fpscap:4}); return; }
+  if(inR(L.reset)){ Object.assign(gfxDraft, GFX_PRESETS[0], {perf:0, fps:0}); return; }
   if(inR(L.back)){ gfxPanelOpen = false; }
 }
 function gfxApplyDraft(){
   const d = gfxDraft;
   setPerfLevel(clamp(d.perf, 0, 2), true, true);     /* базовый пресет: обновление рельефа, лимиты эффектов */
   for(const k of ['particles','glow','extras','shadows','decor','fps']) GFX[k] = d[k];
-  if(d.fpscap >= 0) fpsCapSet(FPSCAP_OPTS[d.fpscap]);
   window.__perfShadow = gfxGlowK();
   gfxSave();
   terrainFrameValid = false;
@@ -22913,6 +22795,8 @@ function drawDotaSenseHome(){
 
   /* ---------- НОВОСТИ (вместо списка друзей) ---------- */
   const news=[
+    {tag:'0.11.0',title:'Новая графика, карта и модели бойцов',art:'hero',hero:'Шадоу',action:'changelog',kind:'обновление'},
+    {tag:'0.11.0',title:'Онлайн переписан: возврат в матч и игра по коду лобби',art:'hero',hero:'Сасыч',action:'changelog',kind:'онлайн'},
     {tag:'0.9.9.7',title:'Скины в 4 раза дешевле + новый предмет',art:'hero',hero:'Ригина',action:'store',kind:'магазин'},
     {tag:'0.9.9.7',title:'Красивые профили бойцов и +8% трём героям',art:'hero',hero:'Вирсуди',action:'changelog',kind:'обновление'},
     {tag:'0.9.9.5',title:'Новый герой Мэрин: машины, жара и автомат',art:'hero',hero:'Мэрин',action:'store',kind:'герой'},
@@ -23746,58 +23630,15 @@ function drawLineupOrbs(now, dark, alpha, S0, groundY, u){
     }
   }
   ctx.restore();
-  /* духи */
-  const orbs = dark
-    ? [{kind:'fire', col:'255,60,40', x:-0.36, y:0.30, ph:0.0}, {kind:'eye', col:'170,70,255', x:0.0, y:1.22, ph:1.9}, {kind:'wisp', col:'90,255,150', x:0.38, y:0.32, ph:3.4}]
-    : [{kind:'fire', col:'255,150,40', x:-0.36, y:0.30, ph:0.0}, {kind:'eye', col:'220,90,255', x:0.0, y:1.22, ph:1.9}, {kind:'wisp', col:'90,190,255', x:0.38, y:0.32, ph:3.4}];
-  ctx.save();
-  orbs.forEach((o, i) => {
-    const appear = lineupEaseOut((u - 1.2 - i * 0.35) / 0.8);
-    if(appear <= 0) return;
-    const R = S0 * (o.kind === 'eye' ? 0.085 : 0.07) * (0.8 + 0.2 * appear);
-    const ox = cx + o.x * S0 + Math.cos(now * 0.7 + o.ph) * S0 * 0.07;
-    const oy = groundY - o.y * S0 + Math.sin(now * 1.1 + o.ph) * S0 * 0.045;
-    ctx.globalAlpha = alpha * appear;
-    /* ореол */
-    ctx.globalCompositeOperation = 'lighter';
-    const hg = ctx.createRadialGradient(ox, oy, R * 0.2, ox, oy, R * 2.8);
-    hg.addColorStop(0, 'rgba(' + o.col + ',0.55)'); hg.addColorStop(1, 'rgba(' + o.col + ',0)');
-    ctx.fillStyle = hg; ctx.fillRect(ox - R * 3, oy - R * 3, R * 6, R * 6);
-    ctx.globalCompositeOperation = 'source-over';
-    if(o.kind === 'fire'){            // огненная тыква с резным лицом
-      const bg = ctx.createRadialGradient(ox - R * 0.3, oy - R * 0.3, R * 0.1, ox, oy, R);
-      bg.addColorStop(0, '#ffe08a'); bg.addColorStop(0.55, '#ff8a1e'); bg.addColorStop(1, '#a52a0c');
-      ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(ox, oy, R * 1.1, R * 0.9, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#3a0c02';
-      ctx.beginPath(); ctx.moveTo(ox - R * 0.55, oy - R * 0.1); ctx.lineTo(ox - R * 0.2, oy - R * 0.4); ctx.lineTo(ox - R * 0.15, oy); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(ox + R * 0.55, oy - R * 0.1); ctx.lineTo(ox + R * 0.2, oy - R * 0.4); ctx.lineTo(ox + R * 0.15, oy); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(ox - R * 0.5, oy + R * 0.25); ctx.quadraticCurveTo(ox, oy + R * 0.7, ox + R * 0.5, oy + R * 0.25); ctx.lineTo(ox, oy + R * 0.38); ctx.fill();
-    } else if(o.kind === 'eye'){      // кристальный куб с глазом
-      const bg = ctx.createLinearGradient(ox - R, oy - R, ox + R, oy + R);
-      bg.addColorStop(0, 'rgba(255,200,255,0.9)'); bg.addColorStop(1, 'rgba(' + o.col + ',0.7)');
-      ctx.fillStyle = bg; ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.roundRect(ox - R, oy - R * 0.8, R * 2, R * 1.6, R * 0.25); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(ox, oy, R * 0.7, R * 0.4, 0, 0, Math.PI * 2); ctx.fill();
-      const lx = Math.cos(now * 0.8 + o.ph) * R * 0.2;
-      ctx.fillStyle = '#7a1fc4'; ctx.beginPath(); ctx.arc(ox + lx, oy, R * 0.26, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#12001c'; ctx.beginPath(); ctx.arc(ox + lx, oy, R * 0.11, 0, Math.PI * 2); ctx.fill();
-    } else {                          // дух-капля с глазками
-      const bg = ctx.createRadialGradient(ox - R * 0.3, oy - R * 0.35, R * 0.1, ox, oy, R);
-      bg.addColorStop(0, '#e8fbff'); bg.addColorStop(0.5, 'rgba(' + o.col + ',0.95)'); bg.addColorStop(1, 'rgba(20,70,150,0.9)');
-      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(ox, oy, R, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ox - R * 0.32, oy - R * 0.1, R * 0.2, 0, Math.PI * 2); ctx.arc(ox + R * 0.32, oy - R * 0.1, R * 0.2, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#0a2a55'; ctx.beginPath(); ctx.arc(ox - R * 0.3, oy - R * 0.08, R * 0.09, 0, Math.PI * 2); ctx.arc(ox + R * 0.34, oy - R * 0.08, R * 0.09, 0, Math.PI * 2); ctx.fill();
-    }
-    /* искры, вылетающие из духа */
-    ctx.globalCompositeOperation = 'lighter';
-    for(let j = 0; j < 6; j++){
-      const t2 = ((now * 0.6 + j / 6 + i * 0.17) % 1);
-      const a = j * 1.9 + o.ph, dist = R * (1 + t2 * 1.6);
-      ctx.globalAlpha = alpha * appear * (1 - t2) * 0.9;
-      ctx.fillStyle = 'rgba(' + o.col + ',1)';
-      ctx.fillRect(ox + Math.cos(a) * dist, oy + Math.sin(a) * dist - t2 * R, 3, 3);
-    }
-  });
+  /* угли и искры над кругом призыва */
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for(let i = 0; i < 46; i++){
+    const h = overRnd(i, 3), p = (now * (0.10 + h * 0.14) + overRnd(i, 5)) % 1;
+    const ex = cx + (overRnd(i, 1) - 0.5) * VW * 0.95 + Math.sin(now * 0.8 + i) * 18, ey = groundY + S0 * 0.15 - p * VH * 0.62, r = (1.2 + h * 2.4) * (1 - p * 0.6);
+    ctx.globalAlpha = alpha * Math.sin(p * Math.PI) * 0.9;
+    ctx.fillStyle = dark ? (i % 3 ? '#ff5a22' : '#ffc060') : (i % 3 ? '#8fe8ff' : '#ffe9a8');
+    ctx.beginPath(); ctx.arc(ex, ey, r, 0, 6.2832); ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -23987,7 +23828,7 @@ function drawLineupScene(si, u, alpha){
     if(pa <= 0) continue;
     const h = pl.e.hero, me = h === playerHero;
     const sx = Fx + (pl.px - Fx) * Z, sy = Fy + (pl.py - Fy) * Z;
-    const nick = me ? ((account.profile && account.profile.nick) || 'ТЫ') : (h.onlinePlayerId ? 'Игрок' : 'Бот');
+    const nick = me ? ((account.profile && account.profile.nick) || 'ТЫ') : (h.netNick || 'Бот');
     const line1 = h.def.name, line2 = me ? '★ ' + nick : h.def.title;
     const sc2 = (pl.e.focus ? 1.12 : 1) * ui * (1 - pl.e.d * 0.18);
     ctx.save();
@@ -24504,9 +24345,7 @@ function fx973Tick(dt){ if(window.__fx973) window.__fx973.tick(dt); }
 
 function loop(now){
   /* 0.10.7.0: лимит FPS. Пропуск кадра — до любых вычислений; Clock.tick считает dt по реальному времени. */
-  if(FPSCAP.rawLast){ const rd = now - FPSCAP.rawLast; if(rd > 0 && rd < 250){ FPSCAP.rawEma = FPSCAP.rawEma ? FPSCAP.rawEma * 0.95 + rd * 0.05 : rd;
-    /* частота монитора: самые короткие интервалы rAF за последние ~2 с */
-    const iv = FPSCAP.ivs; iv.push(rd); if(iv.length >= 120){ const sorted = iv.slice().sort((a, b) => a - b); const best = sorted[6]; if(best > 2) FPSCAP.hz = Math.min(240, Math.round(1000 / best)); iv.length = 0; } } }
+  if(FPSCAP.rawLast){ const rd = now - FPSCAP.rawLast; if(rd > 0 && rd < 250) FPSCAP.rawEma = FPSCAP.rawEma ? FPSCAP.rawEma * 0.95 + rd * 0.05 : rd; }
   FPSCAP.rawLast = now;
   if(FPSCAP.limit > 0){
     const capIv = 1000 / FPSCAP.limit;
@@ -24546,13 +24385,7 @@ function loop(now){
       if(!spritesWarmed && window.Hero3D && Hero3D.prewarm && heroes && heroes.length){
         spritesWarmed = true;
         try {
-          /* 0.10.8.2: свой герой — первым (его кадры нужны раньше всех), и с учётом скина — как при отрисовке */
-          const order = heroes.slice().sort((a, b) => (b === playerHero) - (a === playerHero));
-          const warmList = order.map(h => {
-            let d = h.def;
-            try { if(h.skinId && h.skinId !== d.skinId && (SKIN_BY_ID[baseSkin(h.skinId)] || String(h.skinId).indexOf('+') >= 0)) d = h._skinDefCache && h._skinDefCache.skinId === h.skinId ? h._skinDefCache : (h._skinDefCache = {...h.def, skinId:h.skinId}); } catch(err) {}
-            return [d, h.radius];
-          });
+          const warmList = heroes.map(h => [h.def, h.radius]);
           /* 0.8.4: заранее считаем спрайты монстров-крипов (ближний/дальний бой у обеих команд и лесные лагеря) */
           for(const sk of ['t0','t1']) warmList.push([{id:'mon_goblin', skinId:sk, color:'#ffffff'}, 17], [{id:'mon_goblin', skinId:sk, color:'#ffffff'}, 14]);
           warmList.push([{id:'mon_shroom', skinId:'t2', color:'#ffffff'}, 18], [{id:'mon_hound', skinId:'t2', color:'#ffffff'}, 16],
@@ -24581,6 +24414,9 @@ function loop(now){
          между обновлениями слой просто сдвигается вслед за камерой. */
       const redrawTerrain = !terrainFrameValid || terrainFrameIndex % terrainRefreshEvery() === 0 ||
         Math.abs(cam.x - terrainCamX) > TERRAIN_MARGIN - 10 || Math.abs(cam.y - terrainCamY) > TERRAIN_MARGIN - 10;
+      const t3on = !!(window.Terrain3D && Terrain3D.on && window.World3D && World3D.on);
+      if(t3on){ const pdTr = pdT(); Terrain3D.draw(ctx); pdE('terrain', pdTr); }
+      else {
       if(redrawTerrain){
         const mainCtx = ctx;
         ctx = terrainFrameCtx;
@@ -24603,6 +24439,8 @@ function loop(now){
       ctx.setTransform(appliedRenderScale,0,0,appliedRenderScale,0,0);
       ctx.drawImage(terrainFrameCanvas, Math.round(terrainCamX - cam.x - TERRAIN_MARGIN + fx973SX()), Math.round(terrainCamY - cam.y - TERRAIN_MARGIN + fx973SY()), terrainFrameCanvas.width/terrainScale, terrainFrameCanvas.height/terrainScale);
       ctx.restore();
+      }
+      if(window.SpellFX) SpellFX.noShadow = true;
       drawItemRangePreview();
       const pdAm = pdT();
       try { drawAmbientWorld(); } catch(err) { console.warn('ambient fx', err); }
@@ -24617,6 +24455,7 @@ function loop(now){
       drawWardPlacement();
       drawBaseOverlay();
       ctx.restore();
+      if(window.SpellFX) SpellFX.noShadow = false;
       const pdFg = pdT();
       drawFog();
       pdE('fog', pdFg);
@@ -24626,6 +24465,7 @@ function loop(now){
       const pdBl = pdT();
       if(bloomActive()){ try { Engine.Bloom.apply(ctx, canvas, 0.2); } catch(err) {} }
       pdE('fog', pdBl);
+      if(window.SpellFX && perfLevel < 3) SpellFX.post(ctx);
       const pdHu = pdT();
       drawMinimap();
       drawHUD();
@@ -24700,691 +24540,7 @@ window.addEventListener('blur', () => { cameraKeys.x = 0; cameraKeys.y = 0; edge
 
 requestAnimationFrame(loop);
 
-/* Authoritative online adapter: the server is the only simulation source. */
-(() => {
-  let socket = null;
-  let onlineId = null;
-  let onlineRoster = null;
-  let rosterSignature = '';
-  let serverGameState = null;
-  let serverDamageVersion = -1;
-  let statsSequence = 0;
-  let lastSnapshotSignature = '';
-  let authoritativeMode = false;
-  let onlineHostId = null;
-  const botVersions = new Map();
-  let botSnapTick = 0;
-  const remoteHeroes = new Map();
-  const remoteBulletIds = new Set();
-
-  function syncTowerState(sTower){
-    if(!sTower || !Number.isFinite(sTower.hp) && !Number.isFinite(sTower.maxHp) && !sTower.id) return;
-    const tower = units.find(u =>
-      (u.type === 'tower' || u.type === 'ancient') && String(u.id) === String(sTower.id)
-    );
-    if(!tower) return;
-    const nextHp = Number.isFinite(sTower.hp) ? Math.max(0,sTower.hp) : tower.hp;
-    const nextAlive = sTower.alive !== false && nextHp > 0;
-    if(!tower.dead && nextAlive && nextHp < tower.hp - 0.5) noteStructureAttack(tower, null, tower.team !== (playerHero ? playerHero.team : 0));
-    if(!tower.dead && !nextAlive) killUnit(tower,null);
-    tower.hp = nextAlive ? nextHp : 0;
-    tower.maxHp = Number.isFinite(sTower.maxHp) ? sTower.maxHp : tower.maxHp;
-    tower.alive = nextAlive;
-    tower.dead = !nextAlive;
-  }
-
-  function attachAuthoritativeSocket(){
-    const candidate = window.__shadowOnlineSocket;
-    if(!candidate || candidate === socket) return;
-    socket = candidate;
-    /* 0.10.7.1: обработчики сокета меряются как 's_net' (только при включённой диагностике) */
-    const rawOn = socket.on.bind(socket);
-    socket.on = (ev, fn) => rawOn(ev, function(){
-      if(!PERFD.on) return fn.apply(this, arguments);
-      pB('s_net');
-      try { return fn.apply(this, arguments); } finally { pX(); }
-    });
-    socket.on('match:begin', beginAuthoritativeMatch);
-    socket.on('gameState', state => {
-      serverGameState = state;
-      syncRosterFromState(state);
-      if(Array.isArray(state?.towers)){
-        for(const towerData of state.towers){
-          syncTowerState(towerData);
-        }
-      }
-    });
-    socket.on('room:host', data => {
-      if(!data) return;
-      onlineHostId = data.hostId || null;
-      bindRosterHeroes();
-    });
-    socket.on('tower:update', data => {
-      if(!data || !data.id) return;
-      syncTowerState(data);
-    });
-    socket.on('tower:shot', event => {
-      if(!event || !event.id) return;
-      const boltTarget = remoteHeroes.get(event.targetId) || units.find(h => h.onlinePlayerId === event.targetId);
-      const shotTower = units.find(u => (u.type === 'tower' || u.type === 'ancient') && String(u.id) === String(event.id));
-      if(shotTower){ shotTower.netShotT = gameTime; shotTower.fireCd = Math.max(shotTower.fireCd || 0, 0.2); }
-      if(!towerFireBolt(event, boltTarget)) fxRing(event.x, event.y, 18, event.team === 0 ? '#8be9fd' : '#ff8a3d', 0.18);
-    });
-    socket.on('game_over', data => {
-      if(!data || !Number.isInteger(data.winner)) return;
-      /* Сервер присылает победителя в глобальных командах (0 — Свет, 1 — Тьма), а на клиенте
-         своя команда всегда локальная 0 (карта для Тьмы зеркалится). Переводим в локальные,
-         иначе победа Тьмы засчитывалась как поражение. */
-      const localMember = onlineRoster && onlineRoster.find(member => member.id === onlineId);
-      winner = localMember ? (data.winner === localMember.team ? 0 : 1) : data.winner;
-      gameState = 'over';
-    });
-    socket.on('playerSnapshot', applyRemotePlayerSnapshot);
-    socket.on('playerVitals', applyLocalVitals);
-    socket.on('buybackResult', buybackApplyResult);
-    socket.on('ward:placed', d => { if(authoritativeMode) wardNetAdd(d); });
-    socket.on('ward:expired', d => { if(authoritativeMode) wardNetRemove(d); });
-    socket.on('heroKill', applyHeroKill);
-    socket.on('playerAnim', applyRemoteAnim);
-    socket.on('playerSkill', applyRemoteSkill);
-    socket.on('match:player-left', data => {
-      addText(playerHero ? playerHero.x : WORLD/2, playerHero ? playerHero.y : WORLD/2, data.message, '#ffd568', 2, 16);
-    });
-    if(window.__shadowOnlineMatch) beginAuthoritativeMatch(window.__shadowOnlineMatch);
-  }
-
-  function beginAuthoritativeMatch(payload){
-    if(onlineId) return;
-    if(!payload || !Array.isArray(payload.roster) || payload.roster.length < 2 || payload.roster.length > 8){
-      showMatchStartError('Для матча нужны от 2 до 8 игроков.');
-      return;
-    }
-    const local = payload.roster.find(member => member.id === payload.id);
-    if(!local){
-      showMatchStartError('Ваш герой не найден в составе матча.');
-      return;
-    }
-    const bySlot = (left,right) => left.slot-right.slot;
-    const own = payload.roster.filter(member => member.team === local.team).sort(bySlot);
-    const enemy = payload.roster.filter(member => member.team !== local.team).sort(bySlot);
-    if(!own.length || !enemy.length || own.length > 4 || enemy.length > 4 || Math.abs(own.length-enemy.length)>1){
-      showMatchStartError('Нужно от 1 до 4 игроков в каждой команде.');
-      return;
-    }
-    const heroIdOf = member => member.hero || member.heroId;
-    const heroIndex = HERO_DEFS.findIndex(hero => hero.id === heroIdOf(local));
-    const heroIndexOf = member => HERO_DEFS.findIndex(hero => hero.id === heroIdOf(member));
-    const ownOthers = own.filter(member => member.id !== local.id);
-    const fallback = heroIndex;
-    /* startGame требует 7 выборов: [враг1, союзник1, союзник2, враг2, враг3, союзник-мид, враг-мид].
-       Раньше передавалось 5, из-за чего startGame игнорировал их и ставил СЛУЧАЙНЫХ бойцов. */
-    const picks = [enemy[0] ? heroIndexOf(enemy[0]) : fallback,
-      ownOthers[0] ? heroIndexOf(ownOthers[0]) : fallback,
-      ownOthers[1] ? heroIndexOf(ownOthers[1]) : fallback,
-      enemy[1] ? heroIndexOf(enemy[1]) : fallback,
-      enemy[2] ? heroIndexOf(enemy[2]) : fallback,
-      ownOthers[2] ? heroIndexOf(ownOthers[2]) : fallback,
-      enemy[3] ? heroIndexOf(enemy[3]) : fallback];
-    if(heroIndex < 0 || picks.some(index => index < 0)){
-      showMatchStartError('Сервер прислал неизвестного героя.');
-      return;
-    }
-    try {
-      onlineId = payload.id;
-      onlineRoster = payload.roster;
-      onlineHostId = payload.hostId || null;
-      gameMode = (payload.settings && GAME_MODES[payload.settings.ruleset]) ? payload.settings.ruleset : 'turbo';
-      rankedOnlineMatch = !!(payload.settings && payload.settings.ranked);
-      rosterSignature = onlineRoster.map(member => `${member.id}:${member.slot}:${member.team}:${heroIdOf(member)}`).join('|');
-      originalStartGame(heroIndex, picks);
-      orientOnlineMapForTeam(local.team);
-      authoritativeMode = true;
-      onlineMatchActive = true;
-      bindRosterHeroes();
-      serverGameState = payload.state || null;
-      const localState = serverGameState && serverGameState.players.find(player => player.id === onlineId);
-      if(localState && playerHero){
-        playerHero.x = localState.x;
-        playerHero.y = localState.y;
-        playerHero.moveTarget = null;
-        localState.hp = playerHero.hp;
-        localState.maxHp = playerHero.maxHp;
-        localState.gold = playerHero.coins;
-        serverDamageVersion = Number.isInteger(localState.damageVersion) ? localState.damageVersion : 0;
-      }
-      // Hard-snap every teammate/enemy hero straight to their true server spot right
-      // away too, not just our own hero - otherwise a remote hero can sit at its
-      // offline placeholder position (wrong base) until a later event (e.g. its
-      // owner's first death/respawn) happens to force a resync.
-      if(serverGameState && Array.isArray(serverGameState.players)){
-        for(const remote of serverGameState.players){
-          if(remote.id === onlineId) continue;
-          const remoteHero = remoteHeroes.get(remote.id);
-          if(remoteHero && Number.isFinite(remote.x) && Number.isFinite(remote.y)){
-            remoteHero.x = remote.x;
-            remoteHero.y = remote.y;
-            remoteHero.moveTarget = null;
-          }
-        }
-      }
-      applyAuthoritativeState();
-      sendPlayerStats();
-      sendPlayerSnapshot(true);
-      document.getElementById('mode-picker')?.setAttribute('hidden','');
-    } catch(error) {
-      onlineId = null;
-      onlineRoster = null;
-      authoritativeMode = false;
-      onlineMatchActive = false;
-      rankedOnlineMatch = false;
-      gameState = 'menu';
-      menuStage = 'home';
-      console.error('Не удалось запустить матч:', error);
-      showMatchStartError(error.message || 'Неизвестная ошибка.');
-    }
-  }
-
-  function showMatchStartError(message){
-    const picker = document.getElementById('mode-picker');
-    const status = document.getElementById('match-status');
-    if(picker) picker.hidden = false;
-    if(status) status.textContent = 'Не удалось запустить матч: ' + message;
-  }
-
-  function bindRosterHeroes(){
-    if(!onlineRoster || !heroes.length) return;
-    const local = onlineRoster.find(member => member.id === onlineId);
-    if(!local) return;
-    const bySlot = (left,right) => left.slot-right.slot;
-    const own = onlineRoster.filter(member => member.team === local.team).sort(bySlot);
-    const enemy = onlineRoster.filter(member => member.team !== local.team).sort(bySlot);
-    const ownOthers = own.filter(member => member.id !== local.id);
-    const slots = [
-      {member:local,hero:playerHero},
-      {member:ownOthers[0],hero:heroes[1]},
-      {member:ownOthers[1],hero:heroes[2]},
-      /* heroes[3] — мид-союзник (в онлайне не используется); враги идут с индекса 4 */
-      {member:enemy[0],hero:heroes[4]},
-      {member:enemy[1],hero:heroes[5]},
-      {member:enemy[2],hero:heroes[6]},
-      {member:ownOthers[2],hero:heroes[3]},
-      {member:enemy[3],hero:heroes[7]}
-    ].map(slot => slot.member ? {member:slot.member,hero:remoteHeroes.get(slot.member.id) || slot.hero} : slot)
-     .filter(slot => slot.member && slot.hero);
-    const currentIds = new Set(slots.map(slot => slot.member.id));
-    for(const [id,hero] of remoteHeroes){
-      if(currentIds.has(id)) continue;
-      remoteHeroes.delete(id);
-      units = units.filter(unit => unit !== hero);
-      heroes = heroes.filter(unit => unit !== hero);
-    }
-    for(const {member,hero} of slots){
-      if(remoteHeroes.has(member.id)) continue;
-      remoteHeroes.set(member.id,hero);
-    }
-    const localTeam = local ? local.team : 0;
-    for(const {member} of slots){
-      const hero = remoteHeroes.get(member.id);
-      if(!hero) continue;
-      hero.team = member.team === localTeam ? 0 : 1;
-      hero.isOnlineRemote = member.id !== onlineId;
-      hero.isPlayer = member.id === onlineId;
-      hero.onlinePlayerId = member.id;
-      hero.isHostedBot = !!member.bot && onlineHostId === onlineId;
-      hero.isOnlineBot = hero.isHostedBot;
-      if(hero.isOnlineRemote && !hero.isHostedBot){
-        // Their real position/HP/mana already arrive over the network, so this
-        // hero must never decide where to walk or whom to fight among players -
-        // that used to fight the network sync every frame and is what caused the
-        // teleporting/jitter. But turning combat off completely meant teammates
-        // and enemies simulated on your own screen never fought back against lane
-        // creeps at all, so from your point of view creeps near them simply never
-        // died. This narrow stand-in only ever lets them swing at a lane creep
-        // that has already wandered into their (network-accurate) attack range -
-        // it never moves them and never targets another hero, so it can't bring
-        // back the rubber-banding.
-        hero.updateAI = function(){
-          const current = this.attackTarget;
-          if(current && (current.dead || current.team === this.team || current.type !== 'creep' ||
-             this.distTo(current) > this.getAttackRange() + current.radius + 20)){
-            this.attackTarget = null;
-          }
-          if(!this.attackTarget){
-            for(const u of units){
-              if(u === this || u.dead || u.type !== 'creep' || u.team === this.team) continue;
-              if(this.distTo(u) <= this.getAttackRange() + u.radius){ this.attackTarget = u; break; }
-            }
-          }
-        };
-        delete hero.updateCombat;
-      } else {
-        delete hero.updateAI;
-        delete hero.updateCombat;
-      }
-    }
-    const activeHeroes = new Set(remoteHeroes.values());
-    units = units.filter(unit => unit.type !== 'hero' || activeHeroes.has(unit));
-    heroes = heroes.filter(hero => activeHeroes.has(hero));
-    playerHero = remoteHeroes.get(onlineId) || playerHero;
-  }
-
-  function syncRosterFromState(state){
-    if(!authoritativeMode || !state || !Array.isArray(state.players)) return;
-    const nextRoster = state.players.map(player => ({
-      id:player.id, slot:player.slot, team:player.team, bot:!!player.bot,
-      hero:player.heroId, heroId:player.heroId
-    }));
-    if(!nextRoster.some(member => member.id === onlineId)) return;
-    const signature = nextRoster.map(member => `${member.id}:${member.slot}:${member.team}:${member.heroId}`).join('|');
-    if(signature === rosterSignature) return;
-    rosterSignature = signature;
-    onlineRoster = nextRoster;
-    bindRosterHeroes();
-  }
-
-  function applyAuthoritativeState(frameDt=1/60){
-    if(!authoritativeMode || !serverGameState || !Array.isArray(serverGameState.players)) return;
-    const dt=Math.min(0.1,Math.max(0,Number(frameDt)||0));
-    const blend=1-Math.exp(-18*dt);
-    for(const remote of serverGameState.players){
-      const hero = remoteHeroes.get(remote.id);
-      if(!hero) continue;
-      /* Убийства/смерти/помощь — единый счёт с сервера (для всех героев, включая ботов) */
-      if(Number.isFinite(remote.kills)) hero.kills = remote.kills;
-      if(Number.isFinite(remote.deaths)) hero.deaths = remote.deaths;
-      if(Number.isFinite(remote.assists)) hero.assists = remote.assists;
-      if(hero.isHostedBot) continue;
-      if(remote.id !== onlineId){
-        const prevX=hero.x, prevY=hero.y;
-        const error=Math.hypot(remote.x-hero.x,remote.y-hero.y);
-        if(error>260){ hero.x=remote.x; hero.y=remote.y; }
-        else { hero.x+=(remote.x-hero.x)*blend; hero.y+=(remote.y-hero.y)*blend; }
-        updateRemoteWalkAnimation(hero, Math.hypot(hero.x-prevX,hero.y-prevY), error>260, dt);
-      }
-      hero.facing = remote.angle;
-      if(remote.id === onlineId){
-        /* Не воскрешаем героя только потому, что сервер ещё «не знает» о его смерти:
-           возрождение приходит событием playerVitals с новой версией. */
-        if(Number.isInteger(remote.damageVersion) && remote.damageVersion >= serverDamageVersion &&
-           (remote.damageVersion > serverDamageVersion || (!remote.alive && !hero.dead))) applyLocalVitals(remote);
-      } else {
-        hero.hp = remote.hp;
-        hero.maxHp = remote.maxHp;
-        hero.dead = !remote.alive;
-        hero.respawnTimer = Math.max(0,Number(remote.respawnTimer)||0);
-        if(Number.isFinite(remote.gold)) hero.coins = remote.gold;
-      }
-    }
-    for(const bullet of serverGameState.bullets || []){
-      if(remoteBulletIds.has(bullet.id)) continue;
-      remoteBulletIds.add(bullet.id);
-      fxRing(bullet.x, bullet.y, 16, bullet.team === 0 ? '#8be9fd' : '#ff8a3d', .12);
-    }
-    if(remoteBulletIds.size > 1000) remoteBulletIds.clear();
-  }
-
-  function skillEffectState(hero){
-    // IMPORTANT: never include x/y/mp/maxMp here. This state is built from OUR
-    // OWN (possibly stale/laggy) local replica of another player's hero, and
-    // used to get broadcast as if it were ground truth about that hero. That
-    // caused two very visible bugs: your own hero teleporting/rubber-banding
-    // whenever anyone nearby cast a skill (their stale copy of your position
-    // was pushed back onto your real hero), and your mana randomly rewinding
-    // or refilling (same thing, but with mp). Position and mana always come
-    // from a hero's own client; only genuine CC/buff state travels this way.
-    return {
-      stunTimer:hero.stunTimer,silenceTimer:hero.silenceTimer,
-      slow:hero.slow,slowT:hero.slowT,attackSlow:hero.attackSlow,attackSlowT:hero.attackSlowT,
-      liftTimer:hero.liftTimer,knockbackX:hero.knockbackX,knockbackY:hero.knockbackY,knockbackTimer:hero.knockbackTimer,
-      buffs:(hero.buffs||[]).slice(0,24).map(buff=>({
-        type:buff.type,val:buff.val,t:buff.t,multiplier:buff.multiplier,damage:buff.damage,
-        x:buff.x,y:buff.y,radius:buff.radius
-      }))
-    };
-  }
-
-  function sendSkillCast(hero,slot,skillId,tx,ty){
-    if(!socket || !socket.connected || !authoritativeMode) return;
-    const effects=[];
-    for(const [targetId,target] of remoteHeroes){
-      // Include allies too (heals/buffs), not just enemies (damage/CC) - otherwise
-      // support skills never get an authoritative correction on the ally's own screen.
-      if(targetId===onlineId) continue;
-      effects.push({targetId,state:skillEffectState(target)});
-    }
-    sendPlayerSnapshot(true);
-    socket.emit('playerSkill',{
-      heroId:hero.def.id,skillId,slot,level:hero.skills[slot]?.level||1,
-      x:hero.x,y:hero.y,angle:hero.facing,tx,ty,effects
-    });
-  }
-
-  function applyRemoteSkill(event){
-    if(!authoritativeMode || !event || event.id===onlineId) return;
-    const caster=remoteHeroes.get(event.id);
-    if(caster){
-      caster.x=event.x; caster.y=event.y; caster.facing=event.angle;
-      const skill=caster.skills.find(item=>item.id===event.skillId);
-      if(skill){
-        if(Number.isFinite(event.level)) skill.level=event.level;
-        caster.castingSkillLevel=skill.level;
-        caster.scepterSkillBoost=hasScepter(caster)&&(event.slot===0||event.slot===1||skill.def.ult);
-        caster.isOnlineReplicatedCast=true;
-        try { skill.def.cast(caster,event.tx,event.ty,skill.level); }
-        catch(error){ console.warn('Не удалось воспроизвести онлайн-способность:',error); }
-        finally { caster.castingSkillLevel=0; caster.scepterSkillBoost=false; caster.isOnlineReplicatedCast=false; }
-        castSkillVisual(caster,skill,event.tx,event.ty);
-      }
-    }
-    for(const effect of event.effects||[]){
-      const target=remoteHeroes.get(effect.targetId);
-      const state=effect.state;
-      if(!target || target.onlinePlayerId!==onlineId || !state) continue;
-      // No x/y/mp/maxMp here on purpose - see skillEffectState().
-      for(const key of ['stunTimer','silenceTimer','slow','slowT','attackSlow','attackSlowT','liftTimer','knockbackX','knockbackY','knockbackTimer']){
-        if(Number.isFinite(state[key])) target[key]=state[key];
-      }
-      if(Array.isArray(state.buffs)) target.buffs=state.buffs.map(buff=>({...buff}));
-    }
-  }
-
-  function moveOnlineHeroToAttackRange(target){
-    if(!authoritativeMode || !playerHero || !target || target.dead) return;
-    sendInput({type:'attackTarget',targetId:target.onlinePlayerId||null,targetX:target.x,targetY:target.y,
-      speed:playerHero.getSpeed(),attackRange:playerHero.getAttackRange()});
-  }
-  function clearOnlineAttackTarget(){
-    if(authoritativeMode) sendInput({type:'clearTarget'});
-  }
-  /* 0.9.6: мост для вардов. Ответ сервера приходит через ack; клиент сам ничего не подтверждает. */
-  window.__shadowOnlineWard = {
-    ready:() => !!(socket && socket.connected && authoritativeMode),
-    buy:(have, cb) => {
-      sendPlayerStats();                                     /* сервер видит актуальное золото до покупки */
-      socket.timeout(4000).emit('ward:buy', {have}, (err, res) => cb(err ? {ok:false, reason:'offline'} : res));
-    },
-    discard:() => { if(socket && socket.connected) socket.emit('ward:discard'); },
-    place:(x, y, rid, cb) => socket.timeout(4000).emit('ward:place', {x, y, rid}, (err, res) => cb(err ? {ok:false, reason:'offline'} : res))
-  };
-  window.__shadowOnlineSkillCast=sendSkillCast;
-  window.__shadowOnlineAttackTarget=moveOnlineHeroToAttackRange;
-  window.__shadowOnlineClearTarget=clearOnlineAttackTarget;
-
-  const originalStartGame = startGame;
-  const originalUpdate = update;
-  update = function(){
-    originalUpdate.apply(this, arguments);
-    if(authoritativeMode){ pB('s_net'); try { applyAuthoritativeState(arguments[0]); sendAttackAnimations(); } finally { pX(); } }
-  };
-
-  function sendInput(action){
-    if(!socket || !socket.connected) return;
-    socket.emit('playerInput', action);
-  }
-  function sendPlayerSnapshot(force=false,teleport=false){
-    if(!socket || !socket.connected || !authoritativeMode || !playerHero) return;
-    const effects=[];
-    for(const [targetId,target] of remoteHeroes){
-      // Include allies too, so ongoing ally-targeted effects (heals, shields, auras)
-      // keep correcting on the ally's own screen, not just enemy debuffs.
-      if(targetId===onlineId) continue;
-      effects.push({targetId,state:skillEffectState(target)});
-    }
-    const snapshot={
-      heroId:playerHero.def.id,level:playerHero.level,xp:playerHero.xp,
-      x:playerHero.x,y:playerHero.y,teleport,
-      hp:playerHero.hp,maxHp:playerHero.maxHp,mp:playerHero.mp,maxMp:playerHero.maxMp,
-      inventory:playerHero.inventory.map(item=>item&&({id:item.id,cooldown:item.cooldown||0,activeTimer:item.activeTimer||0})),
-      skills:playerHero.skills.map(skill=>({id:skill.id,level:skill.level,cd:skill.cd||0})),
-      buffs:playerHero.buffs.slice(0,24).map(buff=>({type:buff.type,val:buff.val,t:buff.t,multiplier:buff.multiplier,damage:buff.damage})),
-      bkbActive:playerHero.bkbActive||0,timurPillow:playerHero.timurPillow||0,effects
-    };
-    const quantize=value=>Math.round((Number(value)||0)*5)/5;
-    const signature=JSON.stringify({
-      level:snapshot.level,inventory:snapshot.inventory.map(item=>item&&[item.id,quantize(item.cooldown),quantize(item.activeTimer)]),
-      skills:snapshot.skills.map(skill=>[skill.id,skill.level,quantize(skill.cd)]),
-      buffs:snapshot.buffs.map(buff=>[buff.type,quantize(buff.val),quantize(buff.t)]),
-      effects:snapshot.effects.map(effect=>[effect.targetId,effect.state.mp,effect.state.stunTimer,effect.state.silenceTimer,effect.state.buffs.map(buff=>[buff.type,quantize(buff.t)])]),
-      bkb:quantize(snapshot.bkbActive),pillow:quantize(snapshot.timurPillow)
-    });
-    if(!force && signature===lastSnapshotSignature) return;
-    lastSnapshotSignature=signature;
-    socket.emit('playerSnapshot',snapshot);
-  }
-  const originalUseInventoryItem=useInventoryItem;
-  useInventoryItem=function(hero,index){
-    const beforeX=hero.x,beforeY=hero.y;
-    const used=originalUseInventoryItem.apply(this,arguments);
-    if(used && hero===playerHero) sendPlayerSnapshot(true,Math.hypot(hero.x-beforeX,hero.y-beforeY)>120);
-    return used;
-  };
-  const originalBuyShopItem=buyShopItem;
-  buyShopItem=function(id){
-    const bought=originalBuyShopItem.apply(this,arguments);
-    if(bought) sendPlayerSnapshot(true);
-    return bought;
-  };
-  function applyRemotePlayerSnapshot(snapshot){
-    if(!authoritativeMode || !snapshot || snapshot.id===onlineId) return;
-    const hero=remoteHeroes.get(snapshot.id);
-    if(!hero) return;
-    if(Number.isFinite(snapshot.level)) hero.level=snapshot.level;
-    if(Number.isFinite(snapshot.xp)) hero.xp=snapshot.xp;
-    for(const key of ['hp','maxHp','mp','maxMp','bkbActive','timurPillow'])
-      if(Number.isFinite(snapshot[key])) hero[key]=snapshot[key];
-    if(Array.isArray(snapshot.inventory)) hero.inventory=snapshot.inventory.slice(0,6).map(item=>item&&({
-      ...createInventoryItem(item.id),cooldown:Number(item.cooldown)||0,activeTimer:Number(item.activeTimer)||0
-    }));
-    if(Array.isArray(snapshot.skills)){
-      for(const remoteSkill of snapshot.skills){
-        const skill=hero.skills.find(item=>item.id===remoteSkill.id);
-        if(skill){skill.level=remoteSkill.level;skill.cd=remoteSkill.cd;}
-      }
-    }
-    if(Array.isArray(snapshot.buffs)) hero.buffs=snapshot.buffs.map(buff=>({...buff}));
-    for(const effect of snapshot.effects||[]){
-      const target=remoteHeroes.get(effect.targetId),state=effect.state;
-      if(!target || target.onlinePlayerId!==onlineId || !state) continue;
-      // No x/y/mp/maxMp here on purpose - see skillEffectState().
-      for(const key of ['stunTimer','silenceTimer','slow','slowT','attackSlow','attackSlowT','liftTimer','knockbackX','knockbackY','knockbackTimer'])
-        if(Number.isFinite(state[key])) target[key]=state[key];
-      if(Array.isArray(state.buffs)) target.buffs=state.buffs.map(buff=>({...buff}));
-    }
-  }
-  window.__shadowOnlineItemUsed=sendPlayerSnapshot;
-  function sendPlayerStats(){
-    if(!socket || !socket.connected || !authoritativeMode || !playerHero) return;
-    socket.emit('playerStats',{
-      hp:playerHero.hp,maxHp:playerHero.maxHp,gold:playerHero.coins,
-      alive:!playerHero.dead,respawnTimer:Math.max(0,playerHero.respawnTimer||0),
-      damageVersion:serverDamageVersion,sequence:++statsSequence
-    });
-  }
-  /* Buyback: запрос серверу; золото клиент списывает только после ответа buybackResult */
-  window.onlineBuybackRequest = function(h){
-    if(!socket || !socket.connected || !authoritativeMode) return false;
-    socket.emit('buyback', {gold:h.coins, level:h.level});
-    return true;
-  };
-  function sendPlayerPosition(){
-    if(!socket || !socket.connected || !authoritativeMode || !playerHero || playerHero.dead) return;
-    sendInput({type:'position',x:playerHero.x,y:playerHero.y,angle:playerHero.facing,
-      speed:playerHero.getSpeed(),attackRange:playerHero.getAttackRange()});
-  }
-  function applyLocalVitals(vitals){
-    if(!vitals) return;
-    const isLocal = vitals.id === onlineId;
-    const hero = isLocal ? playerHero : remoteHeroes.get(vitals.id);
-    if(!hero || (!isLocal && !hero.isHostedBot)) return;
-    const knownVersion = isLocal ? serverDamageVersion : (botVersions.get(vitals.id) ?? -1);
-    if(Number.isInteger(vitals.damageVersion) && vitals.damageVersion < knownVersion) return;
-    if(Number.isInteger(vitals.damageVersion)){
-      if(isLocal) serverDamageVersion = vitals.damageVersion; else botVersions.set(vitals.id, vitals.damageVersion);
-    }
-    if(Number.isFinite(vitals.maxHp)) hero.maxHp = vitals.maxHp;
-    if(vitals.alive === false){
-      if(!hero.dead){
-        hero.dead = true;
-        hero.killStreak = 0;
-        hero.spreeKills = 0;
-        hero.lastHeroKillTime = -Infinity;
-      }
-      hero.onlineDeathAcked = true; /* сервер подтвердил смерть — теперь можно ждать его команды на респавн */
-      hero.hp = 0;
-      hero.respawnTimer = Math.max(0,Number(vitals.respawnTimer)||0);
-      return;
-    }
-    if(vitals.alive === true && hero.dead){
-      if(!hero.onlineDeathAcked){
-        /* Герой уже умер у нас (например, от крипов), а сервер ещё нет — это не респавн.
-           Сообщаем серверу о смерти (версия уже обновлена выше) и остаёмся мёртвыми. */
-        if(isLocal) sendPlayerStats();
-        return;
-      }
-      hero.onlineDeathAcked = false;
-      hero.respawnTimer = 0;
-      hero.onlineRespawnOk = true;
-      try { hero.update(0); } finally { hero.onlineRespawnOk = false; }
-    }
-    if(Number.isFinite(vitals.hp)) hero.hp = vitals.hp;
-    if(Number.isFinite(vitals.respawnTimer)) hero.respawnTimer = Math.max(0,vitals.respawnTimer);
-  }
-  /* Событие убийства от сервера: награда, звуки и баннеры (первая кровь, серии) как в обычной игре.
-     Сам счёт убийств/смертей/помощи приходит в gameState и перекрывает локальные значения. */
-  function applyHeroKill(event){
-    if(!authoritativeMode || !event) return;
-    const victim = remoteHeroes.get(event.victimId);
-    if(!victim || victim.dead) return;
-    const killer = event.killerId ? remoteHeroes.get(event.killerId) : null;
-    victim.damageContributors = new Map();
-    for(const id of event.assistIds || []){
-      const helper = remoteHeroes.get(id);
-      if(helper) victim.damageContributors.set(helper, victim.maxHp);
-    }
-    try { killUnit(victim, killer || null); } catch(error){ console.warn('Не удалось применить убийство:', error); }
-  }
-  /* Анимация ходьбы чужих героев: позиция ставится напрямую с сервера, поэтому «движение» считаем по смещению. */
-  function updateRemoteWalkAnimation(hero, moved, teleported, dt){
-    if(hero.dead || !(dt > 0)){ hero.moving = false; return; }
-    const speed = teleported ? 0 : moved / dt;
-    if(speed > 35) hero.remoteMoveHold = 0.15;
-    else hero.remoteMoveHold = Math.max(0, (hero.remoteMoveHold || 0) - dt);
-    hero.moving = hero.remoteMoveHold > 0 && !(hero.stunTimer > 0);
-    virsudiBubbleTick(hero, dt);
-    if(!hero.moving){ hero.footstepTimer = 0; return; }
-    const heroSpeed = Math.max(28, hero.getSpeed());
-    const shown = Math.min(speed, heroSpeed * 1.6);
-    hero.walkPhase += (shown / (heroSpeed * 0.62)) * dt;
-    hero.footstepTimer -= dt;
-    if(hero.footstepTimer <= 0){
-      hero.footstepTimer = clamp(46/(heroSpeed*0.62), 0.14, 0.42);
-      const footAngle = hero.facing + Math.PI/2 * (Math.sin(hero.walkPhase*Math.PI*2) > 0 ? 1 : -1);
-      const fx = hero.x + Math.cos(footAngle)*hero.radius*0.42 - Math.cos(hero.facing)*hero.radius*0.3;
-      const fy = hero.y + Math.sin(footAngle)*hero.radius*0.42 - Math.sin(hero.facing)*hero.radius*0.3 + hero.radius*0.55;
-      spawnFootstepDust(fx, fy, hero.footstepColor || 'rgba(196,182,140,0.55)');
-    }
-  }
-  /* Анимация атаки чужого героя по событию от сервера */
-  function applyRemoteAnim(event){
-    if(!authoritativeMode || !event || event.id === onlineId || event.kind !== 'attack') return;
-    const hero = remoteHeroes.get(event.id);
-    if(!hero || hero.dead || hero.isHostedBot || !Number.isFinite(event.angle)) return;
-    hero.facing = event.angle;
-    hero.attackAngle = event.angle;
-    hero.attackAnimProgress = 0;
-    hero.isAttacking = true;
-    if(playerHero && Math.hypot(hero.x-playerHero.x, hero.y-playerHero.y) < 1200) playHeroSfx('attack_' + (hero.def.id || 'default'));
-  }
-  /* Каждый клиент сообщает о замахе своего героя (и хост — о замахах своих ботов) */
-  function sendAttackAnimations(){
-    if(!socket || !socket.connected || !authoritativeMode) return;
-    if(playerHero){
-      const swinging = !!playerHero.isAttacking && !playerHero.dead;
-      if(swinging && !playerHero.sentAttackAnim) socket.emit('playerAnim',{kind:'attack',angle:playerHero.attackAngle ?? playerHero.facing});
-      playerHero.sentAttackAnim = swinging;
-    }
-    if(onlineHostId !== onlineId) return;
-    for(const [id,hero] of remoteHeroes){
-      if(!hero.isHostedBot) continue;
-      const swinging = !!hero.isAttacking && !hero.dead;
-      if(swinging && !hero.sentAttackAnim) socket.emit('botProxy',{botId:id,type:'anim',payload:{kind:'attack',angle:hero.attackAngle ?? hero.facing}});
-      hero.sentAttackAnim = swinging;
-    }
-  }
-  /* Хост считает ИИ ботов и шлёт серверу их позицию/здоровье от имени бота. */
-  function sendHostedBots(){
-    if(!socket || !socket.connected || !authoritativeMode || onlineHostId !== onlineId) return;
-    botSnapTick++;
-    for(const [id,hero] of remoteHeroes){
-      if(!hero.isHostedBot) continue;
-      const emit = (type,payload) => socket.emit('botProxy',{botId:id,type,payload});
-      if(!hero.dead) emit('input',{type:'position',x:hero.x,y:hero.y,angle:hero.facing,speed:hero.getSpeed(),attackRange:hero.getAttackRange()});
-      emit('stats',{hp:hero.hp,maxHp:hero.maxHp,gold:hero.coins,alive:!hero.dead,
-        respawnTimer:Math.max(0,hero.respawnTimer||0),damageVersion:botVersions.get(id) ?? 0,sequence:++statsSequence});
-      if(botSnapTick % 20 === 0){
-        emit('snapshot',{heroId:hero.def.id,level:hero.level,xp:hero.xp,x:hero.x,y:hero.y,teleport:false,
-          hp:hero.hp,maxHp:hero.maxHp,mp:hero.mp,maxMp:hero.maxMp,
-          inventory:hero.inventory.map(item=>item&&({id:item.id,cooldown:item.cooldown||0,activeTimer:item.activeTimer||0})),
-          skills:hero.skills.map(skill=>({id:skill.id,level:skill.level,cd:skill.cd||0})),
-          buffs:[],bkbActive:hero.bkbActive||0,timurPillow:hero.timurPillow||0,effects:[]});
-      }
-    }
-  }
-  function onlineKeyFromEvent(event){
-    return PHYSICAL_KEY_LETTER[event.code] || (event.key || '').toLowerCase();
-  }
-  window.addEventListener('keydown', event => {
-    if(!authoritativeMode || event.repeat) return;      /* автоповтор зажатой клавиши не шлём — сервер помнит, что она нажата */
-    sendInput({type:'key', key:onlineKeyFromEvent(event), down:true, angle:playerHero ? playerHero.facing : 0});
-  }, true);
-  window.addEventListener('keyup', event => {
-    if(!authoritativeMode) return;
-    sendInput({type:'key', key:onlineKeyFromEvent(event), down:false});
-  }, true);
-  /* 0.10.8: угол поворота шлём не чаще 20 раз/с (раньше — на каждое движение мыши, до 500+ пакетов/с) */
-  let lastAimSent = 0;
-  canvas.addEventListener('mousemove', () => {
-    if(!authoritativeMode || !playerHero) return;
-    const t = performance.now();
-    if(t - lastAimSent < 50) return;
-    lastAimSent = t;
-    sendInput({angle:playerHero.facing});
-  }, true);
-  canvas.addEventListener('mousedown', event => {
-    if(!authoritativeMode || !playerHero) return;
-    if(event.button === 2 && wardPlacement) return;      /* ПКМ в режиме варда — только отмена, без приказа движения */
-    if(event.button === 2){
-      if(playerHero.attackTarget && !playerHero.attackTarget.dead)
-        moveOnlineHeroToAttackRange(playerHero.attackTarget);
-      else sendInput({type:'move', moveTarget:{x:mouse.wx,y:mouse.wy}, angle:playerHero.facing});
-    }
-    // Left click is used for selecting/casting in this MOBA-style UI - it used to also
-    // fire a leftover 80-damage 'shoot' bullet from an earlier prototype, which caused
-    // random unexplained damage (including right after spawning). Removed.
-  }, true);
-  setInterval(() => {
-    pB('s_net');
-    try {
-    attachAuthoritativeSocket();
-    if(authoritativeMode && playerHero) sendInput({type:'aim', angle:playerHero.facing});
-    if(authoritativeMode) sendPlayerPosition();
-    if(authoritativeMode) sendPlayerStats();
-    if(authoritativeMode) sendPlayerSnapshot(false);
-    if(authoritativeMode) sendHostedBots();
-    if(authoritativeMode && playerHero && playerHero.attackTarget && !playerHero.attackTarget.dead){
-      const target=playerHero.attackTarget;
-      sendInput({type:'attackTarget',targetId:target.onlinePlayerId||null,targetX:target.x,targetY:target.y,
-        speed:playerHero.getSpeed(),attackRange:playerHero.getAttackRange()});
-    }
-    const entry = onlineEntryElement;
-    if(entry){
-      const visible=gameState==='menu'&&menuStage==='home'&&!menuWide()&&!settingsOpen&&!storeOpen&&!changelogOpen;
-      entry.hidden=!visible;
-      entry.style.display=visible?'block':'none';
-    }
-    } finally { pX(); }
-  }, 50);
-})();
+/* 0.11.0: вся сетевая часть — в js/net/online.js */
 
 /* ================================================================
    БАЗЫ 0.7.8 — большая территория базы, комната возрождения со стенами,

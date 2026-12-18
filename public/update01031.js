@@ -180,8 +180,8 @@ function roshanSpot(team){
   return {x: lair.x + dx / len * 300, y: lair.y + dy / len * 300, why: 'roshan'};
 }
 function runeSpot(team){
-  const spots = RUNE_SPOTS.slice().sort((a, b) => Math.hypot(a.x - BASES[team].x, a.y - BASES[team].y) - Math.hypot(b.x - BASES[team].x, b.y - BASES[team].y));
-  return {x: spots[0].x, y: spots[0].y, why: 'rune'};
+  const spots = MAP_LAYOUT.runes.slice().sort((a, b) => Math.hypot(a.x - BASES[team].x, a.y - BASES[team].y) - Math.hypot(b.x - BASES[team].x, b.y - BASES[team].y));
+  return {x: spots[0].x + 110, y: spots[0].y - 90, why: 'rune'};
 }
 function candidateSpots(h){
   const team = h.team, lane = Number.isInteger(h.assignedLane) ? h.assignedLane : 0;

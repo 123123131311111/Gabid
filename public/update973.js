@@ -63,6 +63,7 @@ function addFx(o){
   if(F.list.length >= capFx()) F.list.shift();
   o.t = 0; F.list.push(o);
 }
+G.__fx973Shake = shake;
 function shake(mag, dur){
   if(fxLevel() >= 2) return;
   if(mag >= F.shakeMag * Math.pow(Math.max(0, F.shakeT) / F.shakeDur, 2)){ F.shakeMag = mag; F.shakeT = F.shakeDur = dur || 0.3; }

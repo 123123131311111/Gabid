@@ -1,0 +1,41 @@
+/* 0.11.0: поток, который собирает 3D-сетки бойцов, крипов и строений. Главный поток игры только показывает готовое. */
+self.SKIN_DEFS = []; self.SKIN_BY_ID = {};
+const V = (self.location.search || '');
+importScripts('../../hero3d.js' + V, '../../demon3d.js' + V);
+try { importScripts('../../update01005.js' + V); } catch(e) {}
+try { importScripts('../../update01007.js' + V); } catch(e) {}
+importScripts('../../heroes-v2.js' + V, '../../heroes-v2-cast.js' + V, './world-models.js' + V);
+const H = self.Hero3D, streams = new Map();
+const send = (msg, mesh) => {
+  const tr = [mesh.pos.buffer]; if(mesh.col) tr.push(mesh.col.buffer); if(mesh.idx) tr.push(mesh.idx.buffer);
+  msg.m = {nV: mesh.nV, pos: mesh.pos, col: mesh.col, idx: mesh.idx, same: mesh.same, prefix: mesh.prefix, ext: mesh.ext};
+  self.postMessage(msg, tr);
+};
+const q = []; let busy = false;
+const pump = () => {
+  const job = q.shift(); if(!job){ busy = false; return; }
+  const {d, f, st} = job;
+  try {
+    const mesh = H.buildMesh(d.def, f.t, f.pose, {det: d.det}, st.ref);
+    if(!st.ref) st.ref = mesh.topo;
+    send({t: 'frame', key: d.key, c: f.c, i: f.i, n: f.n}, mesh);
+  } catch(err) { self.postMessage({t: 'bad', key: d.key, c: f.c, msg: String(err && err.stack || err).slice(0, 300)}); }
+  setTimeout(pump, 0);
+};
+const start = () => { if(!busy){ busy = true; setTimeout(pump, 0); } };
+self.onmessage = e => {
+  const d = e.data; if(!d) return;
+  if(d.t === 'clips'){
+    const st = {ref: null}; let pr = d.first || 0;
+    const jobs = d.frames.map(f => ({d, f, st}));
+    /* первый кадр покоя — вперёд очереди, чтобы боец появился сразу; остальные — по порядку */
+    q.splice(pr ? 0 : q.length, 0, ...jobs); start();
+  } else if(d.t === 'stream'){
+    let st = streams.get(d.key); if(!st || d.reset){ if(streams.size > 6) streams.clear(); streams.set(d.key, st = {ref: null}); }
+    try {
+      const mesh = H.buildMesh(d.def, d.at, d.pose, {det: d.det, pedestal: d.ped}, st.ref);
+      if(!st.ref) st.ref = mesh.topo;
+      send({t: 'live', key: d.key, at: d.at, gen: d.gen}, mesh);
+    } catch(err) { self.postMessage({t: 'bad', key: d.key, live: 1, msg: String(err && err.stack || err).slice(0, 300)}); }
+  }
+};

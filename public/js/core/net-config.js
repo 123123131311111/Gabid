@@ -14,7 +14,7 @@
   window.dsApiUrl = function(path){ return (window.DOTASENSE_SERVER || '') + path; };
   window.dsSocket = function(){
     if(typeof io !== 'function') return null;
-    var opts = {transports:['websocket', 'polling'], reconnectionDelayMax:8000};
+    var opts = {transports:['websocket', 'polling'], reconnectionDelay:400, reconnectionDelayMax:2500};
     return window.DOTASENSE_SERVER ? io(window.DOTASENSE_SERVER, opts) : io(opts);
   };
   /* клиент socket.io: в приложении — локальная копия (vendor/), на сайте — с сервера */
