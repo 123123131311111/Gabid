@@ -14,7 +14,9 @@
   },
  "dependencies": {
     "express": "^4.21.2",
-    "socket.io": "^4.8.1"
+    "socket.io": "^4.8.1",
+    "mongoose": "^8.9.0"
+  },
   },
   "devDependencies": {
     "electron": "^33.2.0",
