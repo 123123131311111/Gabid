@@ -12,7 +12,10 @@
     "dist:mac": "node prepare.js && electron-builder --mac dmg",
     "dist:linux": "node prepare.js && electron-builder --linux AppImage"
   },
-  "dependencies": {},
+ "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  },
   "devDependencies": {
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
