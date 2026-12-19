@@ -32,6 +32,7 @@ function pose3D(u){
 const shown = u => !(u.dead || (u.invisible && u !== playerHero) || u.ballState || (u.team !== 0 && !isVisibleToPlayer(u) && !u.arcMotion));
 let cost = 0;                     /* сколько мс занимает перерисовка моделей; на слабой видеокарте позы обновляем через кадр-два, движение остаётся плавным */
 W3.prepass = function(list){
+  if(window.Cam3D && Cam3D.ground) return;
   W3.frame++;
   const every = cost > 16 ? 3 : cost > 7 ? 2 : 1;
   if(every > 1 && W3.frame % every && W3.scale === appliedRenderScale && !list.some(u => shown(u) && u.type !== 'tower' && (REC.get(u)||0).fn !== GLModels.frame && pose3D(u))) return;
@@ -47,6 +48,6 @@ W3.prepass = function(list){
   GLModels.commit(GFX.shadows && perfLevel < 3);
   cost += (performance.now() - t0 - cost)*.1; W3.cost = cost;
 };
-W3.unit = u => { const r = REC.get(u); return r && r.canvas && r.fn === GLModels.frame ? r : null; };
+W3.shown = shown; W3.unit = u => { if(window.Cam3D && Cam3D.ground) return Cam3D.NO; const r = REC.get(u); return r && r.canvas && r.fn === GLModels.frame ? r : null; };
 W3.pose = pose3D;
 })();

@@ -6,15 +6,31 @@
    4) удары, способности и предметы проигрываются у всех: урон от повтора не идёт, он приходит отдельным сообщением. */
 (() => {
 'use strict';
-const DELAY = 110, SEND = 50;
+const SEND = 50;
 let sock = null, me = null, myTeam = 0, bySlot = [], away = false, resumed = false, matchMs = 0, matchAt = 0, going = false;
 let lastSend = 0, lastLoop = 0, nextNid = 1000, crTick = 0, crOff = null, crSeq = 0, applying = 0, lastAct = 0;
-const nidMap = new Map(), structs = [], hitQ = [], thitQ = [], crhQ = [], crnQ = [], crdQ = [];
+const nidMap = new Map(), structs = [], hitQ = [], thitQ = [], crhQ = [], crnQ = [], crdQ = [], shQ = [], evQ = [];
 const now = () => Date.now();
 const gT = t => myTeam ? (t === 2 ? 2 : 1 - t) : t;                    /* локальная команда <-> глобальная (операция обратима) */
 const emit = (...a) => { if(sock && sock.connected) sock.emit(...a); };
 const vol = (...a) => { const e = sock && sock.connected && sock.io.engine; if(e && e.writeBuffer.length < 16) sock.emit(...a); };   /* канал забит — пропускаем кадр, а не копим очередь */
 const N = NET;
+/* ---------- часы и запас воспроизведения (0.14.0) ----------
+   Чужое движение показываем с небольшой задержкой. Раньше она была одна на всех (110 мс): при ровной связи это лишнее, при скачущей — мало,
+   и бойцы дёргались. Теперь запас подбирается под каждого игрока по тому, насколько неровно приходят его пакеты. */
+const pingBox = {ms:0, n:0};
+function track(c, off, base){                 /* c: {off — лучшая оценка часов отправителя, late — насколько опаздывают пакеты} */
+  const p = performance.now(); if(c.off === undefined || Math.abs(off - c.off) > 1500){ c.off = off; c.late = 0; c.at = p; c.play = undefined; return; }
+  const dt = Math.min(1, (p - c.at)/1000); c.at = p; c.off = off < c.off ? off : c.off + Math.min((off - c.off)*.02, 40*dt);
+  const l = off - c.off, st = 1 + c.late*.02; c.late = Math.max(0, l > c.late ? c.late + Math.min(l - c.late, st*9) : c.late - Math.min(c.late - l, st));   /* укладываем ~90% пакетов; редкие провалы закрывает продление + плавный догон */
+}
+const lagOf = (c, base) => c.off + Math.min(520, base + c.late);
+/* момент, который сейчас показываем: плавно подстраивается, без скачков времени */
+function playAt(c, base){
+  const p = performance.now(), want = lagOf(c, base); if(c.play === undefined || Math.abs(want - c.play) > 700){ c.play = want; c.pt = p; return p - c.play; }
+  const dt = Math.min(100, p - c.pt); c.pt = p; const d = want - c.play; if(dt > 0) c.play += d > 0 ? Math.min(d, dt*(d > 120 ? .5 : .22)) : Math.max(d, -dt*.07); return p - c.play;
+}
+const HB = 62, CB = 112;
 
 /* ---------- кто за что отвечает ---------- */
 N.owns = h => !!h && (h.nslot === undefined || h === playerHero || (N.host && !!h.isOnlineBot));
@@ -26,13 +42,14 @@ const rootHero = s => {
 N.mayHurt = (target, source) => {
   if(source && source.netLocal) return true;
   const h = rootHero(source);
-  if(h) return N.owns(h) || (target.nslot === undefined && !target.nid && !isBuilding(target));
+  if(h) return N.owns(h) || (target.nslot === undefined && !target.nid && !isBuilding(target) && !(target.type === 'summon' && rootHero(target)));
+  if(target.type === 'summon'){ const o = rootHero(target); if(o) return N.owns(o); }
   if(target.nslot !== undefined) return N.owns(target);
   if(target.nid || isBuilding(target)) return N.host;
   return true;
 };
 const pend = (u, d) => { (u.netPend || (u.netPend = [])).push([performance.now(), d]); };
-const pending = u => { const l = u.netPend; if(!l) return 0; const t = performance.now() - 350; while(l.length && l[0][0] < t) l.shift(); let s = 0; for(const p of l) s += p[1]; return s; };
+const pending = u => { const l = u.netPend; if(!l) return 0; const o = u.nslot !== undefined ? u.netRtt||0 : u.netRtt || N.hostRtt || 0, t = performance.now() - Math.max(260, Math.min(1400, pingBox.ms + o + 170)); while(l.length && l[0][0] < t) l.shift(); let s = 0; for(const p of l) s += p[1]; return s; };
 const flash = (target, dmg, source) => { target.hitFlash = 0.18; target.combatTimer = 3.2; addDamageNumber(target, dmg, source); };
 /* урон посчитан; если цель считает кто-то другой — отправляем ему и только показываем удар. true = дальше ничего не делать */
 N.hurt = (target, dmg, hero, source) => {
@@ -43,6 +60,7 @@ N.hurt = (target, dmg, hero, source) => {
     if(slot >= 0) hitQ.push([slot, target.nslot, Math.round(dmg*10)/10]);
     pend(target, dmg); target.hp = Math.max(1, target.hp - dmg); if(h) h.combatTimer = 3.2; flash(target, dmg, source); return true;
   }
+  if(target.type === 'summon'){ const o = rootHero(target); if(o && !N.owns(o)){ if(slot >= 0 && target.sq) shQ.push([slot, o.nslot, target.sq, Math.round(dmg*10)/10]); target.netRtt = o.netRtt; pend(target, dmg); target.hp = Math.max(1, target.hp - dmg); flash(target, dmg, source); return true; } return false; }
   if(target.nid && !N.host){
     if(slot >= 0) crhQ.push([target.nid, slot, Math.round(dmg*10)/10]);
     pend(target, dmg); target.hp = Math.max(1, target.hp - dmg); flash(target, dmg, source); return true;
@@ -54,6 +72,7 @@ killUnit = function(u, src){
   if(!N.on || applying || !u || u.dead) return kill0(u, src);
   const h = rootHero(src);
   if(isBuilding(u)){ if(h && N.owns(h)) thitQ.push([h.nslot, u.id, 6000]); return; }
+  if(u.type === 'summon'){ const o = rootHero(u); if(o && !N.owns(o)){ if(h && N.owns(h) && u.sq) shQ.push([h.nslot, o.nslot, u.sq, 1e5]); return; } return kill0(u, src); }
   if(u.nslot !== undefined){
     if(!N.owns(u)){ if(h && N.owns(h)) hitQ.push([h.nslot, u.nslot, 8000]); return; }
     kill0(u, src);
@@ -70,11 +89,11 @@ killUnit = function(u, src){
 const applyKill = (u, hero) => { applying++; try { kill0(u, hero || null); } catch(err) { console.warn('kill', err); u.dead = true; } finally { applying--; } };
 
 /* ---------- ссылки на цели: 1..8 — герои, 10..40 — строения, остальное — номер крипа ---------- */
-const codeOf = u => !u ? 0 : u.nslot !== undefined ? u.nslot + 1 : u.sidx !== undefined ? 10 + u.sidx : u.nid || 0;
-const refOf = c => c <= 0 ? null : c < 10 ? bySlot[c-1] || null : c < 49 ? structs[c-10] || null : nidMap.get(c) || null;
+const codeOf = u => !u ? 0 : u.nslot !== undefined ? u.nslot + 1 : u.sidx !== undefined ? 10 + u.sidx : u.nid ? u.nid : u.type === 'summon' && u.sq && rootHero(u) ? 60100 + rootHero(u).nslot*512 + u.sq%512 : 0;
+const refOf = c => c <= 0 ? null : c < 10 ? bySlot[c-1] || null : c < 49 ? structs[c-10] || null : c > 60050 ? units.find(u => u.type === 'summon' && !u.dead && codeOf(u) === c) || null : nidMap.get(c) || null;
 
 /* ---------- события, которые видят все ---------- */
-const ev = d => { lastAct = performance.now(); emit('ev', d); };
+const ev = d => { lastAct = performance.now(); d.t = now() - matchBase; emit('ev', d); };
 N.cast = (hero, slot, s, tx, ty) => { if(N.owns(hero) && hero.nslot !== undefined){ ev({k:'sk', s:hero.nslot, i:slot, id:s.id, l:s.level, x:Math.round(hero.x), y:Math.round(hero.y), a:hero.facing, tx:Math.round(tx), ty:Math.round(ty)}); if(hero === playerHero) snapSoon = true; } };
 N.towerShot = (tw, target) => ev({k:'tw', id:tw.id, to:codeOf(target), a:tw.facing});
 N.rune = (hero, rune) => { if(!N.owns(hero)) return false; ev({k:'rune', s:hero.nslot, x:Math.round(rune.x), y:Math.round(rune.y)}); return true; };
@@ -93,6 +112,15 @@ useInventoryItem = function(hero, index){
 const buy0 = buyShopItem;
 buyShopItem = function(){ const r = buy0.apply(this, arguments); if(r && N.on) snapSoon = true; return r; };
 
+/* событие чужого героя ждёт, пока его картинка дойдёт до того же момента: удар и способность выходят там, где боец стоит на экране */
+const WAIT = {atk:1, sk:1, it:1};
+function recvEv(d){
+  if(!N.on || !d) return; const h = WAIT[d.k] && bySlot[d.s], c = h && !N.owns(h) && h.netC;
+  if(c && c.play !== undefined && Number.isFinite(d.t)){ const w = c.play + d.t - performance.now(); if(w > 6 && w < 600){ evQ.push([performance.now() + w, d]); return; } }
+  if(h && evQ.some(q => q[1].s === d.s)){ evQ.push([0, d]); return; }                   /* порядок событий одного героя сохраняем */
+  onEv(d);
+}
+function runEv(){ if(!evQ.length) return; const p = performance.now(), hold = new Set(); for(let i = 0; i < evQ.length; i++){ const [at, d] = evQ[i]; if(at > p || hold.has(d.s)){ hold.add(d.s); continue; } evQ.splice(i--, 1); try { onEv(d); } catch(err) { console.warn('ev', err); } } }
 function onEv(d){
   if(!N.on || !d) return;
   if(d.k === 'tw'){
@@ -102,6 +130,7 @@ function onEv(d){
     return;
   }
   if(d.k === 'cc') return onCC(d);
+  if(d.k === 'sh') return onSummonHit(d);
   const h = bySlot[d.s]; if(!h || N.owns(h)) return;
   if(d.k === 'atk'){
     if(h.dead) return;
@@ -240,11 +269,11 @@ function addCreep([nid, team, lane, kind, wave, x, y, maxHp, mega]){
 }
 /* полный список живых крипов: для вернувшихся игроков и после смены хоста */
 function announceWorld(){ indexWorld(); crnQ.length = 0; for(const u of units){ if(u.type === 'creep' && !u.dead) crnQ.push([u.nid, gT(u.team), u.lane, u.creepKind, waveCount, Math.round(u.x), Math.round(u.y), Math.round(u.maxHp), u.mega?1:0]); u.netIdle = false; } }
-let askedWorld = 0;
+let askedWorld = 0, crC = {};
 function onCr(buf){
   if(!N.on || N.host) return;
   const a = new Uint16Array(buf instanceof ArrayBuffer ? buf : buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)), t = a[1] + a[2]*65536, p = performance.now(), off = p - t;
-  if(crOff === null || Math.abs(off - crOff) > 1500) crOff = off; else crOff = off < crOff ? off : crOff + (off - crOff)*.02;
+  crOff = off; track(crC, off);
   let miss = false;
   for(let i = 3; i + 4 < a.length; i += 5){
     const u = nidMap.get(a[i]); if(!u){ if(a[i] >= 1000) miss = true; continue; }
@@ -258,11 +287,11 @@ function onCr(buf){
 }
 function push(u, t, x, y, a){ const b = u.netBuf || (u.netBuf = []); if(b.length && t <= b[b.length-1].t) return; b.push({t, x, y, a}); if(b.length > 24) b.splice(0, b.length - 24); }
 /* позиция из буфера на момент t; после последней точки — короткое продление, чтобы потерянный пакет не был заметен */
-const OUT = {x:0, y:0, a:0, jump:false};
+const OUT = {x:0, y:0, a:0, jump:false, ext:false};
 function sample(b, t){
   let i = b.length - 1; while(i > 0 && b[i].t > t) i--;
-  const p = b[i], q = b[i+1]; OUT.jump = false;
-  if(!q){ const o = b[i-1]; let k = 0; if(o && p.t > o.t && Math.hypot(p.x-o.x, p.y-o.y) < 120) k = Math.min(Math.max(0, t-p.t), 120)/(p.t-o.t); OUT.x = p.x + (o ? (p.x-o.x)*k : 0); OUT.y = p.y + (o ? (p.y-o.y)*k : 0); OUT.a = p.a; return OUT; }
+  const p = b[i], q = b[i+1]; OUT.jump = false; OUT.ext = !q && t > p.t;
+  if(!q){ const o = b[i-1]; let k = 0; if(o && p.t > o.t && Math.hypot(p.x-o.x, p.y-o.y) < 120) k = Math.min(Math.max(0, t-p.t), 160)/(p.t-o.t); OUT.x = p.x + (o ? (p.x-o.x)*k : 0); OUT.y = p.y + (o ? (p.y-o.y)*k : 0); OUT.a = p.a; return OUT; }
   if(Math.hypot(q.x-p.x, q.y-p.y) > Math.max(260, (q.t-p.t)*1.6)){ OUT.x = q.x; OUT.y = q.y; OUT.a = q.a; OUT.jump = true; return OUT; }
   const k = Math.max(0, Math.min(1, (t-p.t)/(q.t-p.t||1))); let da = q.a - p.a; da -= Math.round(da/6.2831853)*6.2831853;
   OUT.x = p.x + (q.x-p.x)*k; OUT.y = p.y + (q.y-p.y)*k; OUT.a = p.a + da*k; return OUT;
@@ -277,11 +306,46 @@ function walk(u, ox, oy, dt, face){
   u.footstepTimer -= dt;
   if(u.footstepTimer <= 0){ u.footstepTimer = clamp(46/(s*.62), .14, .42); if(u.type === 'hero') spawnFootstepDust(u.x, u.y + u.radius*.55, u.footstepColor || 'rgba(196,182,140,0.55)'); }
 }
+/* после паузы в пакетах боец не прыгает на новое место, а быстро и плавно догоняет его */
+function glide(u, o, dt){
+  if(o.jump){ u.gx = u.gy = 0; u.gl = 0; u.lx = o.x; u.ly = o.y; return o; }
+  if(u.gl && !o.ext && u.lx !== undefined){ const ex = u.lx - o.x, ey = u.ly - o.y, e = Math.hypot(ex, ey); if(e > 2 && e < 420){ u.gx = ex; u.gy = ey; } }
+  u.gl = o.ext ? 1 : 0; if(u.gx || u.gy){ const k = Math.exp(-dt*13); u.gx *= k; u.gy *= k; if(Math.abs(u.gx) + Math.abs(u.gy) < .4) u.gx = u.gy = 0; o.x += u.gx; o.y += u.gy; } u.lx = o.x; u.ly = o.y; return o;
+}
+let crFrame = -1, crNow = 0; const crPlay = () => { if(crFrame !== lastLoop){ crFrame = lastLoop; crNow = playAt(crC, CB); } return crNow; };
+/* ---------- призванные существа и копии: считает хозяин, у остальных они стоят там же, с тем же здоровьем ---------- */
+let sumSeq = 0, sumEmpty = 0, sumTick = 0; const SUM = new Map();
+function sendSummons(){
+  if(sumTick++ % 2) return; const own = [], rows = []; for(const h of bySlot) if(h && N.owns(h)) own.push(h.nslot); if(!own.length) return;
+  for(const u of units){ if(u.type !== 'summon' || u.dead) continue; const o = rootHero(u); if(!o || !N.owns(o)) continue; if(!u.sq) u.sq = sumSeq = sumSeq%60000 + 1; rows.push([o.nslot, u.sq, String(u.summonKind), Math.round(u.x), Math.round(u.y), Math.round(u.hp), Math.round(u.maxHp), Math.round((u.facing||0)*100)/100, codeOf(u.attackTarget), Math.round((Number.isFinite(u.life)?u.life:9)*10)/10, u.cloneIndex === undefined ? -1 : u.cloneIndex]); if(rows.length >= 60) break; }
+  if(!rows.length && sumEmpty >= 4) return; sumEmpty = rows.length ? 0 : sumEmpty + 1; vol('su', {t:now() - matchBase, o:own, r:rows});
+}
+function onSummons(d){
+  if(!N.on || !d || !Array.isArray(d.r) || !Array.isArray(d.o)) return; const p = performance.now(), seen = new Set();
+  for(const [slot, sq, kind, x, y, hp, mhp, a, to, life, ci] of d.r){
+    const h = bySlot[slot]; if(!h || N.owns(h)) continue; const key = slot + ':' + sq; seen.add(key); let e = SUM.get(key); if(!e) SUM.set(key, e = {born:p, u:null}); e.at = p;
+    if(!e.u || !units.includes(e.u)){
+      let best = null, bd = 1e9; for(const u of units){ if(u.type !== 'summon' || u.dead || u.sq || u.summonKind !== kind || rootHero(u) !== h) continue; if(ci >= 0 && u.cloneIndex !== undefined && u.cloneIndex !== ci) continue; const q = Math.hypot(u.x-x, u.y-y); if(q < bd){ bd = q; best = u; } }
+      if(!best && p - e.born > 900 && !h.dead){ const il = /illusion|Copy|psih/i.test(kind); best = new TimedSummon(h, x, y, {kind, life, hp:mhp, radius:il?h.radius:22, speed:il?h.getSpeed():200, copyDef:il?h.def:null, isIllusion:kind==='illusion'}); units.push(best); }
+      if(!best) continue; e.u = best; best.sq = sq; best.netBuf = null; best.lx = undefined;
+    }
+    const u = e.u; u.netAt = p; u.maxHp = mhp; u.netRtt = h.netRtt; u.hp = Math.max(1, hp - pending(u)); u.netTo = to; if(Number.isFinite(u.life)) u.life = life + .6; push(u, d.t, x, y, a);
+  }
+  for(const [key, e] of SUM){ if(!d.o.includes(+key.split(':')[0]) || seen.has(key)) continue; SUM.delete(key); if(e.u && !e.u.dead) endSummon(e.u); }
+}
+const endSummon = u => { applying++; try { u.hp = 0; kill0(u, null); } catch(err) {} finally { applying--; } u.dead = true; };
+N.summon = (u, dt) => {
+  if(u.dead) return; const h = rootHero(u); if(!h || N.owns(h)) return; if(!u.netBorn) u.netBorn = performance.now();
+  if(!u.sq){ if(performance.now() - u.netBorn > 2500) endSummon(u); return; } if(performance.now() - (u.netAt||0) > 3500){ endSummon(u); return; }
+  if(u.netBuf && u.netBuf.length && h.netC && h.netC.play !== undefined){ const o = glide(u, sample(u.netBuf, performance.now() - h.netC.play - 50), dt); u.x = o.x; u.y = o.y; const t = refOf(u.netTo); u.attackTarget = t && !t.dead ? t : null; u.moveTarget = null; if(!u.attackTarget) u.facing = o.a; }
+};
+function onSummonHit(d){ if(!Array.isArray(d.l)) return; for(const [q, dmg] of d.l){ const u = units.find(v => v.type === 'summon' && !v.dead && v.sq === q), o = u && rootHero(u); if(!o || !N.owns(o) || u.invulnerable) continue; const src = bySlot[d.s]; u.hp -= dmg * (u.damageTakenMultiplier > 0 && dmg < 9e4 ? 1 : 1); flash(u, Math.min(dmg, u.maxHp), {team:src ? src.team : 1 - u.team, source:src}); if(u.hp <= 0) kill0(u, src || null); } }
+function sendSummonHits(){ if(!shQ.length) return; const m = new Map(); for(const [s, to, q, d] of shQ.splice(0)){ const k = s + ':' + to; if(!m.has(k)) m.set(k, {k:'sh', s, to, l:[]}); m.get(k).l.push([q, d]); } for(const d of m.values()) emit('ev', d); }
 N.puppet = (u, dt) => {
   if(u.type === 'creep' && performance.now() - u.netSeen > 2500 && !document.hidden){ u.dead = true; u.hp = 0; nidMap.delete(u.nid); return; }
   u.tickTimers(dt); tickYosypEffects(u, dt);
   const ox = u.x, oy = u.y;
-  if(u.netBuf && u.netBuf.length && crOff !== null){ const o = sample(u.netBuf, performance.now() - crOff - 160); u.x = o.x; u.y = o.y; }
+  if(u.netBuf && u.netBuf.length && crOff !== null){ const o = glide(u, sample(u.netBuf, crPlay()), dt); u.x = o.x; u.y = o.y; }
   walk(u, ox, oy, dt, true);
   const t = refOf(u.netTo); u.attackTarget = t && !t.dead ? t : null;
   if(u.attackTarget) u.updateCombat(dt);                              /* удар виден; урон пройдёт только по моему герою */
@@ -322,19 +386,19 @@ function onSnap(d, mine){
 function revive(h, x, y){ h.respawnTimer = 0; h.onlineRespawnOk = true; try { h.update(0); } catch(err) { h.dead = false; } finally { h.onlineRespawnOk = false; } h.dead = false; if(x !== undefined){ h.x = x; h.y = y; } h.netBuf = null; }
 function readRow(h, r, force){
   const [, x, y, a, hp, mhp, mp, mmp, gold, fl, resp, t] = r, p = performance.now(), off = p - t;
-  if(h.netOff === undefined || Math.abs(off - h.netOff) > 1500){ h.netOff = off; h.netBuf = null; } else h.netOff = off < h.netOff ? off : h.netOff + (off - h.netOff)*.02;
+  if(h.netOff === undefined || Math.abs(off - h.netOff) > 1500) h.netBuf = null; if(h.netOff === undefined || !h.netC) h.netC = {}; h.netOff = off; track(h.netC, off);
   push(h, t, x, y, a);
   h.maxHp = mhp; h.mp = mp; h.maxMp = mmp; h.coins = gold;
   if(fl & 1){ if(h.dead) revive(h, x, y); h.hp = Math.max(1, Math.min(mhp, hp - pending(h))); }
   else { h.hp = 0; if(force) h.dead = true; h.respawnTimer = resp; }
-  if(force){ h.x = x; h.y = y; h.hp = fl & 1 ? hp : 0; h.netBuf = null; h.netOff = undefined; }
+  if(force){ h.x = x; h.y = y; h.hp = fl & 1 ? hp : 0; h.netBuf = null; h.netOff = undefined; h.netC = undefined; }
   h.invisible = !!(fl & 4); h.undetectable = !!(fl & 8); h.invulnerable = !!(fl & 16);
 }
 function moveRemotes(dt){
   const p = performance.now();
   for(const h of bySlot){
     if(!h || N.owns(h) || h.dead || !h.netBuf || !h.netBuf.length) continue;
-    const ox = h.netX ?? h.x, oy = h.netY ?? h.y, o = sample(h.netBuf, p - h.netOff - DELAY);
+    const ox = h.netX ?? h.x, oy = h.netY ?? h.y, o = glide(h, sample(h.netBuf, playAt(h.netC, HB)), dt);
     h.x = o.x; h.y = o.y; if(!h.isAttacking) h.facing = o.a;
     walk(h, o.jump ? h.x : ox, o.jump ? h.y : oy, dt, false); virsudiBubbleTick(h, dt); h.netX = h.x; h.netY = h.y;
   }
@@ -348,16 +412,19 @@ function sendState(){
   if(thitQ.length) emit('thits', thitQ.splice(0));
   if(crhQ.length) emit('crh', crhQ.splice(0));
   if(h.length) vol('st', {t:now() - matchBase, h});
+  sendSummonHits(); sendSummons();
 }
 
-/* ---------- часы матча ---------- */
+/* ---------- часы матча: к времени сервера прибавляем дорогу пакета, поэтому у всех они идут одинаково ---------- */
+let clk = 0, clkOk = false;
+function clock(ms){ const c = ms + Math.min(400, pingBox.ms/2) - performance.now(); if(!clkOk || Math.abs(c - clk) > 1200){ clk = c; clkOk = true; } else clk += (c - clk)*.06; matchMs = ms; matchAt = performance.now(); }
 function syncClock(dt){
   if(!going){ prematchTime = PREMATCH_SECONDS; return; }
-  const E = (matchMs + performance.now() - matchAt)/1000;
+  const E = (performance.now() + clk)/1000;
   if(E < PREMATCH_SECONDS){ if(Math.abs(prematchTime - (PREMATCH_SECONDS-E)) > .3) prematchTime = PREMATCH_SECONDS-E; return; }
   prematchTime = 0; const want = E - PREMATCH_SECONDS, diff = want - gameTime;
   if(Math.abs(diff) > 3){ gameTime = want; waveCount = want < 8 ? 0 : 1 + Math.floor((want-8)/WAVE_INTERVAL); waveTimer = want < 8 ? 8-want : WAVE_INTERVAL - (want-8)%WAVE_INTERVAL; }
-  else if(Math.abs(diff) > .08){ const s = clamp(diff*.1, -dt*.5, dt*.5); gameTime += s; waveTimer -= s; }
+  else if(Math.abs(diff) > .03){ const s = clamp(diff*.1, -dt*.5, dt*.5); gameTime += s; waveTimer -= s; }
 }
 
 /* ---------- состав матча ---------- */
@@ -368,7 +435,7 @@ function bindRoster(list, hostId){
     const ai = (m.bot || m.away) && m.id !== me, was = !!h.isOnlineBot;
     h.netNick = m.bot ? 'Бот' : (m.nick || 'Игрок') + (m.away ? ' (бот)' : ''); h.netAway = !!m.away;
     h.isOnlineRemote = m.id !== me; h.isOnlineBot = ai && N.host;
-    if(was !== h.isOnlineBot){ h.netBuf = null; h.netOff = undefined; h.netX = h.netY = undefined; h.attackTarget = null; h.moveTarget = null; h.netSig = ''; }
+    if(was !== h.isOnlineBot){ h.netBuf = null; h.netOff = undefined; h.netC = undefined; h.netX = h.netY = undefined; h.attackTarget = null; h.moveTarget = null; h.netSig = ''; }
   }
   if(N.host && !wasHost){                                              /* подхватываем мир: крипы продолжают с того же места */
     for(const u of units) if(u.nid){
@@ -377,7 +444,7 @@ function bindRoster(list, hostId){
       if(u.type === 'neutral' && u.dead && !(u.respawnTimer > 0)) u.respawnTimer = 20;
     }
     crnQ.length = crdQ.length = 0; announceWorld();
-  } else if(!N.host && wasHost){ crOff = null; for(const u of units) if(u.nid){ u.netSeen = performance.now(); u.netBuf = null; } crnQ.length = crdQ.length = 0; }
+  } else if(!N.host && wasHost){ crOff = null; crC = {}; for(const u of units) if(u.nid){ u.netSeen = performance.now(); u.netBuf = null; } crnQ.length = crdQ.length = 0; }
 }
 function begin(d){
   const fail = text => { const st = document.getElementById('match-status'), mp = document.getElementById('mode-picker'); if(mp) mp.hidden = false; if(st) st.textContent = 'Не удалось запустить матч: ' + text; };
@@ -400,7 +467,7 @@ function begin(d){
     for(const u of units){ if(isBuilding(u)) structs.push(u); else if(u.nid) nidMap.set(u.nid, u); }
     structs.sort((a, b) => a.id < b.id ? -1 : 1).forEach((u, i) => { u.sidx = i; });
     N.seed = d.seed|0; N.on = true; N.host = d.hostId === me; onlineMatchActive = true; crOff = null; crTick = 0; nextNid = 1000; matchBase = now(); snapSoon = true; lastAct = 0;
-    const s = d.state; going = s.m > 0; matchMs = s.m; matchAt = performance.now();
+    const s = d.state; going = s.m > 0; clkOk = false; clock(s.m); evQ.length = shQ.length = 0; SUM.clear(); crC = {};
     bindRoster(d.roster, d.hostId);
     for(const p of s.players){ const h = bySlot[p.slot]; if(!h) continue; h.x = p.x; h.y = p.y; h.moveTarget = null; h.kills = p.k; h.deaths = p.d; h.assists = p.a; if(d.resume && p.snap) onSnap(p.snap, true); if(d.resume && p.row) readRow(h, p.row, true); if(d.resume && !p.alive){ h.dead = true; h.hp = 0; h.respawnTimer = Math.max(3, h.respawnTimer||0); } h.isPlayer = h === playerHero; }
     for(const [id, hp, max, alive] of s.towers){ const t = structs.find(u => u.id === id); if(!t) continue; t.maxHp = max; t.hp = hp; if(!alive) quietFall(t); }
@@ -420,16 +487,15 @@ function leave(){
 }
 
 /* ---------- сокет ---------- */
-const pingBox = {ms:0};
 window.__netInfo = () => ({on:N.on, host:N.host, ping:pingBox.ms, connected:!!(sock && sock.connected)});
 window.__netDebug = {onEv, bySlot:() => bySlot, nid:nidMap, structs};
 function attach(s){
   if(!s || s === sock) return; sock = s;
   const on = (ev, fn) => s.on(ev, function(){ if(!PERFD.on) return fn.apply(this, arguments); pB('s_net'); try { return fn.apply(this, arguments); } finally { pX(); } });
   on('match:begin', begin);
-  on('go', d => { going = true; matchMs = d.m||0; matchAt = performance.now(); });
-  on('st', d => { if(!N.on) return; if(d.m > 0){ if(!going || Math.abs(matchMs + performance.now() - matchAt - d.m) > 120){ matchMs = d.m; matchAt = performance.now(); } going = true; } for(const r of d.h){ const h = bySlot[r[0]]; if(h && !N.owns(h)) readRow(h, r); } });
-  on('snap', d => onSnap(d)); on('hits', onHits); on('crh', onCrh); on('kill', onKill); on('tw', onTowers); on('ev', onEv); on('cr', onCr);
+  on('go', d => { going = true; clkOk = false; clock(d.m||0); });
+  on('st', d => { if(!N.on) return; if(d.m > 0){ going = true; clock(d.m); } if(d.q) for(const [s, r] of d.q){ if(s < 0) N.hostRtt = r; else if(bySlot[s]) bySlot[s].netRtt = r; } for(const r of d.h){ const h = bySlot[r[0]]; if(h && !N.owns(h)) readRow(h, r); } });
+  on('snap', d => onSnap(d)); on('hits', onHits); on('crh', onCrh); on('kill', onKill); on('tw', onTowers); on('ev', recvEv); on('su', onSummons); on('cr', onCr);
   on('crn', l => { if(N.on && !N.host) l.forEach(addCreep); });
   on('crd', l => { if(N.on && !N.host) for(const [nid, by] of l){ const u = nidMap.get(nid); if(u && !u.dead) applyKill(u, by >= 0 ? bySlot[by] : null); if(nid >= 1000) nidMap.delete(nid); } });
   on('world?', () => { if(N.on && N.host) announceWorld(); });
@@ -440,7 +506,7 @@ function attach(s){
   /* связь пропала и вернулась, страница жива: продолжаем тем же героем, а если за нас играл бот — берём состояние, которое он оставил */
   window.addEventListener('net:resumed', e => {
     const r = e.detail; if(!N.on || !r || !r.ok || !r.state) return;
-    going = r.state.m > 0; matchMs = r.state.m; matchAt = performance.now(); crOff = null; hitQ.length = thitQ.length = crhQ.length = 0;
+    going = r.state.m > 0; clkOk = false; clock(r.state.m); evQ.length = 0; crOff = null; hitQ.length = thitQ.length = crhQ.length = 0;
     for(const p of r.state.players){ const h = bySlot[p.slot]; if(!h) continue; if((r.away || h !== playerHero) && p.snap) onSnap(p.snap, true); if((r.away || h !== playerHero) && p.row) readRow(h, p.row, true); h.isPlayer = h === playerHero; }
     for(const [id, hp, max, alive] of r.state.towers){ const t = structs.find(u => u.id === id); if(t && !t.dead){ t.maxHp = max; t.hp = hp; if(!alive) quietFall(t); } }
     if(r.away){ cam.x = playerHero.x; cam.y = playerHero.y; } snapSoon = true; emit('world?', 1);
@@ -458,7 +524,7 @@ const upd0 = update;
 update = function(dt){
   lastLoop = performance.now();
   if(!N.on) return upd0.apply(this, arguments);
-  syncClock(dt); upd0.apply(this, arguments);
+  syncClock(dt); runEv(); upd0.apply(this, arguments);
   if(N.on){ pB('s_net'); try { moveRemotes(dt); watchCC(); } finally { pX(); } }
 };
 let pingAt = 0;
@@ -469,7 +535,7 @@ function beat(){
   /* вкладка свёрнута: кадры не рисуются, но матч должен идти (у хоста — для всех) */
   if(N.on && gameState === 'playing' && lastLoop && t - lastLoop > 180){ let d = Math.min(1, (t - lastLoop)/1000); while(d > .001){ const s = Math.min(1/30, d); d -= s; update(s); } lastLoop = performance.now(); }
   if(N.on && gameState === 'playing' && t - lastSend > SEND - 8){ lastSend = t; pB('s_net'); try { sendState(); sendSnaps(); if(N.host) sendWorld(); } finally { pX(); } }
-  if(sock && sock.connected && t - pingAt > 2500){ pingAt = t; const t0 = performance.now(); sock.emit('ping:t', () => { const ms = Math.round(performance.now() - t0); pingBox.ms = pingBox.ms ? Math.round(pingBox.ms*.6 + ms*.4) : ms; if(N.on) emit('rtt', pingBox.ms); }); }
+  if(sock && sock.connected && t - pingAt > (pingBox.n < 6 ? 500 : 2500)){ pingAt = t; const t0 = performance.now(); sock.emit('ping:t', () => { const ms = Math.round(performance.now() - t0); pingBox.n++; pingBox.ms = pingBox.ms ? Math.round(pingBox.ms*.7 + Math.min(ms, pingBox.ms*3 + 60)*.3) : ms; if(N.on) emit('rtt', pingBox.ms); }); }
   const entry = onlineEntryElement;
   if(entry){ const v = gameState==='menu' && menuStage==='home' && !menuWide() && !settingsOpen && !storeOpen && !changelogOpen; if(entry.hidden === v){ entry.hidden = !v; entry.style.display = v ? 'block' : 'none'; } }
 }

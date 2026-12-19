@@ -142,8 +142,11 @@ function bake(cx,cy){
   const e = {c:k, m, used:0}; CK.set(cx*64+cy,e); bakeMs = performance.now()-t0; return e;
 }
 let tick = 0, bg = null;
+/* для 3D-камеры: готовые куски земли и проверка «здесь растёт трава» */
+T3.chunk = (cx,cy) => { const e = CK.get(cx*64+cy); if(e) e.used = tick; return e||null; }; T3.bake = bake; T3.CH = CH; T3.hash = hash; T3.RES = RES;
+T3.grassy = (x,y) => { if(x<20||y<20||x>W-20||y>W-20) return false; const b = y>x?[x,W-y]:[y,W-x]; if(b[0]<1330&&b[1]<1330) return false; if(Math.abs(x-y)*.7071<275) return false; return nearLane(x,y)>98; };
 T3.stats = () => ({chunks:CK.size, bakeMs, sprites:SPR.size});
-T3.draw = function(ctx){                     /* вызывается в мировых координатах */
+T3.statics = () => statics(); T3.draw = function(ctx){ if(window.Cam3D && Cam3D.ground) return drawGlows(ctx);                     /* вызывается в мировых координатах */
   tick++; const x0 = Math.max(0,Math.floor((cam.x-VW/2-30)/CH)), x1 = Math.min(Math.floor((W-1)/CH),Math.floor((cam.x+VW/2+30)/CH)), y0 = Math.max(0,Math.floor((cam.y-VH/2-30)/CH)), y1 = Math.min(Math.floor((W-1)/CH),Math.floor((cam.y+VH/2+30)/CH));
   ctx.fillStyle = '#07090a'; ctx.fillRect(cam.x-VW/2-60,cam.y-VH/2-60,VW+120,VH+120);
   let made = 0; for(let cy=y0;cy<=y1;cy++) for(let cx=x0;cx<=x1;cx++){ let e = CK.get(cx*64+cy); if(!e){ if(made && performance.now()-T3._t > 26){ ctx.fillStyle = cx>cy?'#171214':'#141c12'; ctx.fillRect(cx*CH,cy*CH,CH,CH); continue; } if(!made) T3._t = performance.now(); made++; e = bake(cx,cy); } e.used = tick; ctx.drawImage(e.c,1,1,e.c.width-2,e.c.height-2,cx*CH,cy*CH,CH+.6,CH+.6); }
@@ -180,8 +183,8 @@ function props(){ if(PROPS) return PROPS; PROPS = []; const add = (x,y,id,skin,p
   for(const c of M.camps){ add(c.x-96,c.y-96,'bld_totem','t0',44); add(c.x+120,c.y-60,'rock'+(c.x>c.y?4:1),'t0',42); add(c.x-135,c.y+40,'rock'+(c.x>c.y?5:2),'t0',36); }
   for(let i=0;i<14;i++){ const a = i/14*TAU+.1; if(Math.abs(Math.sin(a-.785))<.28) continue; add(M.lair.x+Math.cos(a)*285,M.lair.y+Math.sin(a)*245,'rock'+(3+i%3),'t0',54+(i%3)*12); } return PROPS; }
 function statics(){ if(STAT && T3._trees === trees && T3._n === trees.length) return STAT; T3._trees = trees; T3._n = trees.length; STAT = props().concat(trees).sort((a,b) => a.y-b.y); return STAT; }
-T3.begin = function(){ const s = statics(), y = cam.y-VH/2-60; let lo = 0, hi = s.length; while(lo<hi){ const m = (lo+hi)>>1; if(s[m].y<y) lo = m+1; else hi = m; } SI = lo; };
-T3.until = function(y){
+T3.begin = function(){ if(window.Cam3D && Cam3D.ground) return; const s = statics(), y = cam.y-VH/2-60; let lo = 0, hi = s.length; while(lo<hi){ const m = (lo+hi)>>1; if(s[m].y<y) lo = m+1; else hi = m; } SI = lo; };
+T3.until = function(y){ if(window.Cam3D && Cam3D.ground) return;
   const s = STAT, yMax = Math.min(y,cam.y+VH/2+200), t = gameTime;
   while(SI < s.length && s[SI].y < yMax){ const o = s[SI++]; if(!vis(o.x,o.y,190)) continue;
     if(o.id){ const q = sprite(o.id,o.skin,o.ppu); put(ctx,q,o.x,o.y,1); if(o.turret!==undefined && roomFlash[o.turret]>0){ ctx.save(); ctx.globalCompositeOperation = 'lighter'; light(ctx,o.x,o.y-62,70,o.turret?'255,110,40':'150,255,230',1); ctx.restore(); } continue; }
@@ -191,7 +194,7 @@ T3.until = function(y){
     ctx.save(); ctx.globalAlpha = o._a; ctx.translate(o.x,o.y+8); if(sw) ctx.transform(1,0,sw,1,0,0); ctx.drawImage(q.c,-q.ax*k,-q.ay*k,q.w*k,q.h*k); ctx.restore(); }
 };
 /* строения: 3D-снимок + живое свечение кристалла/лавы */
-T3.structure = function(u){
+T3.structure = function(u){ if(window.Cam3D && Cam3D.ground) return true;
   const light0 = (u.team===0) !== structuresSwapped, sk = 't'+(light0?0:1), t = gameTime, c = light0?'110,220,255':'255,96,30'; let id, ppu, gy, gr;
   if(u.type==='barracks'){ id = 'bld_rax'; ppu = 44; gy = 26; gr = 90; } else if(u.isBase){ id = 'bld_ancient'; ppu = 56; gy = 112; gr = 190; } else { id = 'bld_tower'; ppu = u.tier>1?42:38; gy = u.tier>1?132:118; gr = 78; }
   const s = sprite(id,sk+(u.tier>1?'b':''),ppu); ctx.globalAlpha = 1; put(ctx,s,0,u.radius*.55,1); const hp = u.maxHp>0?u.hp/u.maxHp:1; ctx.save(); ctx.globalCompositeOperation = 'lighter'; const fl = u.towerHitT>0?.6:0; ctx.globalAlpha = Math.min(1,(.42+.16*Math.sin(t*2.6+u.x))*(0.5+.5*hp)+fl); ctx.drawImage(glowS(c),-gr,-gy-gr*.9,gr*2,gr*2); if(u.towerHitT>0){ ctx.globalAlpha = .4*u.towerHitT/.16; ctx.drawImage(glowS('255,240,210'),-60,-90,120,120); } ctx.restore();
@@ -199,8 +202,8 @@ T3.structure = function(u){
   return true;
 };
 /* руна: каменная площадка + вращающаяся 3D-фигура; вард: 3D-тотем */
-T3.runePad = (g,x,y) => put(g,sprite('rune_pad','t0',38),x,y+6,1);
-T3.rune = (g,type,x,y,t,k) => { const f = Math.floor(t*9)%12; light(g,x,y-34,78,type==='haste'?'255,214,80':type==='regen'?'90,255,160':'255,80,56',.55*(g.globalAlpha)); g.globalAlpha = 1; put(g,sprite('rune_'+type,'f'+f,30),x,y+Math.sin(t*2.2)*4-4,k); };
-T3.ward = (g,x,y,k) => put(g,sprite('bld_ward','t0',30),x,y+6,k);
+T3.runePad = (g,x,y) => window.Cam3D&&Cam3D.ground ? Cam3D.prop('rune_pad','t0',38,x,y+6,0) : put(g,sprite('rune_pad','t0',38),x,y+6,1);
+T3.rune = (g,type,x,y,t,k) => { const f = Math.floor(t*9)%12; if(window.Cam3D&&Cam3D.ground){ light(g,x,y,90,type==='haste'?'255,214,80':type==='regen'?'90,255,160':'255,80,56',.6); return Cam3D.prop('rune_'+type,'f0',30*k,x,y,34+Math.sin(t*2.2)*4,t*2); } light(g,x,y-34,78,type==='haste'?'255,214,80':type==='regen'?'90,255,160':'255,80,56',.55*(g.globalAlpha)); g.globalAlpha = 1; put(g,sprite('rune_'+type,'f'+f,30),x,y+Math.sin(t*2.2)*4-4,k); };
+T3.ward = (g,x,y,k) => window.Cam3D&&Cam3D.ground ? Cam3D.prop('bld_ward','t0',30*k,x,y+6,0) : put(g,sprite('bld_ward','t0',30),x,y+6,k);
 T3.warm = () => { sprite('rune_pad','t0',38); sprite('bld_ward','t0',30); for(const q of ['doubleDamage','haste','regen']) for(let i=0;i<12;i++) sprite('rune_'+q,'f'+i,30); for(let v=0;v<6;v++){ sprite('tree_r'+v,'t0',44); sprite('tree_d'+v,'t0',47); } for(const k of ['t0','t1']){ sprite('bld_tower',k,38); sprite('bld_tower',k+'b',42); sprite('bld_rax',k,44); sprite('bld_ancient',k,56); } for(const p of props()) sprite(p.id,p.skin,p.ppu); };
 })();

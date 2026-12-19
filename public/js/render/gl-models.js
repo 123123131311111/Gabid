@@ -186,8 +186,9 @@ function dropFrame(f,keep){ if(!f) return; gl.deleteBuffer(f.vb); if(f.tp !== ke
 const bindDyn = (loc,f) => { gl.bindBuffer(gl.ARRAY_BUFFER,f.vb); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,3,gl.SHORT,false,12,0); gl.enableVertexAttribArray(loc+1); gl.vertexAttribPointer(loc+1,3,gl.BYTE,true,12,8); };
 /* общий префикс индексов, в пределах которого кадры можно смешивать */
 const common = (a,b,ref) => a.tp===b.tp ? a.tp.n : Math.min(a===ref||a.tp===ref.tp?ref.tp.n:a.prefix, b===ref||b.tp===ref.tp?ref.tp.n:b.prefix);
+let CU = null;                     /* программа, которой сейчас рисуем (null — обычная) */
 function drawMorph(a,b,c,k,kf,ref){
-  const U = PM.u;
+  const U = CU || PM.u;
   if(c){ const n0 = common(b,c,ref), n1 = common(a,c,ref); if(Math.min(n0,n1) < 60) c = null; }
   if(!c) kf = 0;
   let n = common(a,b,ref); if(c) n = Math.min(n,common(a,c,ref),common(b,c,ref));
@@ -225,22 +226,22 @@ function onMsg(e){
 }
 const IDLE_T = TAU/1.6, N_IDLE = 16, N_WALK = 12, N_ATK = 16, N_CAST = 12;
 function castCount(id){ if(H.kit.CN && H.kit.CN[id]) return H.kit.CN[id]; const g = H.kit.GA[id]; return g && g.casts ? g.casts.length : (H.hasAnim(id) ? 4 : 0); }
-function clipSet(def,lod){
+function clipSet(def,lod){                /* lod 'idle' — только дыхание (для меню) */
   const key = def.id+'|'+(def.skinId||'')+(lod?'|'+lod:'');
   let s = SETS.get(key); if(s){ s.used = frameNo; return s; }
   if(!worker()) return null;
-  s = {key, clips:{}, ref:null, ext:null, used:frameNo, rim:hex(def.color2||def.color)}; SETS.set(key,s);
-  const fr = [{c:'idle',i:0,n:N_IDLE,t:.2,pose:{kind:'idle'}}], an = H.hasAnim(def.id), P = !!H.kit.ANIM[def.id];
+  const NI = lod === 'idle' ? 8 : N_IDLE; s = {key, clips:{}, ref:null, ext:null, used:frameNo, rim:hex(def.color2||def.color)}; SETS.set(key,s);
+  const fr = [{c:'idle',i:0,n:NI,t:.2,pose:{kind:'idle'}}], an = H.hasAnim(def.id), P = !!H.kit.ANIM[def.id];
   const still = def.id.indexOf('mon_')===0 && !P;
-  if(!still) for(let i=1;i<N_IDLE;i++) fr.push({c:'idle',i,n:N_IDLE,t:.2+i/N_IDLE*IDLE_T,pose:{kind:'idle'}}); else fr[0].n = 1;
-  if(an){
+  if(!still) for(let i=1;i<NI;i++) fr.push({c:'idle',i,n:NI,t:.2+i/NI*IDLE_T,pose:{kind:'idle'}}); else fr[0].n = 1;
+  if(an && lod !== 'idle'){
     for(let i=0;i<N_WALK;i++) fr.push({c:'walk',i,n:N_WALK,t:.2+i/N_WALK*.9,pose:{kind:'walk',p:i/N_WALK}});
     for(let i=0;i<=N_ATK;i++) fr.push({c:'attack',i,n:N_ATK+1,t:.2+i/N_ATK*.9,pose:{kind:'attack',p:i/N_ATK}});
     for(let c=0;c<castCount(def.id);c++) for(let i=0;i<=N_CAST;i++) fr.push({c:'cast'+c,i,n:N_CAST+1,t:.2+i/N_CAST*.9,pose:{kind:'cast',slot:c,p:i/N_CAST}});
   }
   const d2 = {id:def.id, skinId:def.skinId, color:def.color, color2:def.color2};
   wk.postMessage({t:'clips', key, def:d2, det: SOFT ? .4 : .62, frames:fr});
-  if(SETS.size > 34){ let old = null; for(const q of SETS.values()) if(q !== s && (!old || q.used < old.used)) old = q; if(old && frameNo-old.used > 600){ freeSet(old); SETS.delete(old.key); } }
+  if(SETS.size > (s.key.endsWith('|idle')?74:40)){ let old = null; for(const q of SETS.values()) if(q !== s && (!old || q.used < old.used)) old = q; if(old && frameNo-old.used > 600){ freeSet(old); SETS.delete(old.key); } }
   return s;
 }
 function freeSet(s){ const keep = s.ref && s.ref.tp; for(const c of Object.values(s.clips)) c.f.forEach(f => dropFrame(f,keep)); if(keep && !keep.dead){ keep.dead = true; gl.deleteBuffer(keep.cb); gl.deleteBuffer(keep.ib); } }
@@ -397,6 +398,7 @@ H.stand = (d,s,y) => { if(lost || !H.has(d.id)) return softStand(d,s,y); try { r
 H.prewarm = list => { if(lost) return softWarm(list); for(const [def] of list) if(def && H.has(def.id)) clipSet(def); };
 cv.addEventListener && cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; SETS.clear(); LIVES.clear(); ONE.clear(); AT = null; PT = []; bmp = null; console.warn('GL: контекст потерян'); });
 cv.addEventListener && cv.addEventListener('webglcontextrestored', () => { try { initGL(); lost = false; } catch(e){} });
-window.GLModels = {get ok(){ return !lost; }, get soft(){ return SOFT; }, begin, request, commit, render, gl, get frame(){ return frameNo; }, get ms(){ return lastMs; }, sets:SETS, warm:clipSet,
+const API = {VS,FS,prog,target,freeTarget,finish,snapshot,upload,drawMorph,clipSet,frameOf,hex,tex,fbTex,SETS,ST,use:u => { CU = u; },tick:() => { frameNo++; },get lost(){ return lost; },get MS(){ return MS; }};
+window.GLModels = {_:API, get ok(){ return !lost; }, get soft(){ return SOFT; }, begin, request, commit, render, gl, get frame(){ return frameNo; }, get ms(){ return lastMs; }, sets:SETS, warm:clipSet,
   ready:def => { const s = SETS.get(def.id+'|'+(def.skinId||'')); return !!(s && s.ref && s.ext); }};
 })();

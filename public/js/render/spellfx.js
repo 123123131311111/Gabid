@@ -70,7 +70,7 @@ FX.tick = function(dt){
 };
 FX.drawGround = function(ctx){ if(!FX.G.length) return; ctx.save(); for(const g of FX.G){ if(!onS(g.x,g.y,g.r1+40)) continue; const k = g.t/g.life, e = g.ez?Math.min(1,k*g.ez):1-Math.pow(1-k,3), r = g.r0+(g.r1-g.r0)*e, a = g.a*(g.ez?Math.min(1,(1-k)*1.8):Math.pow(1-k,1.3)); if(a<.01) continue; ctx.globalCompositeOperation = g.add?'lighter':'source-over'; ctx.globalAlpha = Math.min(1,a); ctx.setTransform(CT.a,0,0,CT.d,CT.e,CT.f); ctx.translate(g.x,g.y); ctx.scale(1,g.sq); ctx.rotate(g.rot); const s = r*(g.s==='ring'?256/216:g.s==='rune'?256/240:1.04); ctx.drawImage(tint(g.s,g.c),-s,-s,s*2,s*2); } ctx.restore(); };
 let CT = {a:1,d:1,e:0,f:0};
-FX.setT = ctx => { const t = ctx.getTransform(); CT.a = t.a; CT.d = t.d; CT.e = t.e; CT.f = t.f; };
+FX.one = one; FX.CT = v => { CT = v; }; FX.setT = ctx => { const t = ctx.getTransform(); CT.a = t.a; CT.d = t.d; CT.e = t.e; CT.f = t.f; };
 function one(ctx,p){
   const k = p.t/p.life, a = p.a*(p.fi&&p.t<p.fi?p.t/p.fi:1)*(k>.45?1-Math.pow((k-.45)/.55,1.6):1); if(a<.012) return; ctx.globalAlpha = a>1?1:a;
   if(p.fn==='bolt'){ const q = p.pts; for(const [w,c,al] of [[p.r0*3.4,p.c,.22],[p.r0*1.3,p.c,.7],[p.r0*.45,'#ffffff',1]]){ ctx.globalAlpha = a*al; ctx.strokeStyle = c; ctx.lineWidth = w*(1-k*.6); ctx.beginPath(); ctx.moveTo(q[0],q[1]); for(let i=2;i<q.length;i+=2) ctx.lineTo(q[i],q[i+1]); ctx.stroke(); } return; }
@@ -82,7 +82,7 @@ function one(ctx,p){
   if(p.s==='spark') ctx.drawImage(img,-r*p.len*.75,-r,r*p.len,r*2); else if(p.s.charCodeAt(1)===111&&p.s.charCodeAt(0)===115) ctx.drawImage(img,-r*2.6,-r,r*3.6,r*2*.9); else if(p.s==='shard') ctx.drawImage(img,-r*.5,-r,r,r*2); else ctx.drawImage(img,-r*1.35,-r*1.35,r*2.7,r*2.7);
   ctx.setTransform(CT.a,0,0,CT.d,CT.e,CT.f);
 }
-FX.drawTop = function(ctx){ const P = FX.P; if(!P.length) return; FX.setT(ctx); ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for(const p of P) if(p.dk && onS(p.x,p.y-p.z,80)) one(ctx,p); ctx.globalCompositeOperation = 'lighter'; for(const p of P) if(!p.dk && (p.fn || onS(p.x,p.y-p.z,80))) one(ctx,p); ctx.restore(); };
+FX.drawTop = function(ctx){ const P = FX.P; if(!P.length || (window.Cam3D && Cam3D.ground)) return; FX.setT(ctx); ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for(const p of P) if(p.dk && onS(p.x,p.y-p.z,80)) one(ctx,p); ctx.globalCompositeOperation = 'lighter'; for(const p of P) if(!p.dk && (p.fn || onS(p.x,p.y-p.z,80))) one(ctx,p); ctx.restore(); };
 FX.darken = (a,t,c) => { FX.dark = Math.max(FX.dark,a); FX.darkT = t; FX.darkC = c||'0,0,0'; };
 
 /* ---------- стихии ---------- */
@@ -145,6 +145,7 @@ const coil0 = castShadowCoil; castShadowCoil = function(hero,x,y,level,range,dam
 const imp0 = atkImpact; atkImpact = function(target,a,c1,c2,kind,owner){ const r = imp0.apply(this,arguments); try { if(target&&onS(target.x,target.y,60)&&lvl()<3){ const c = owner&&owner.def?skinC(owner,themeOf(owner).c[0]):hexOf(c1); if(owner&&owner.def&&(owner.def.atkRange||0)<=250) E.slash(target.x,target.y-6,c,34+(owner.radius||20)*.9,a+rr(-.5,.5)); E.sparks(target.x,target.y,c,7,230); E.flash(target.x,target.y-8,c,22,.12); } } catch(e){} return r; };
 /* снаряды: светящееся ядро + хвост стихии; души Реквиема — черепа */
 const IMG = {}; FX.projectile = function(p){
+  if(window.Cam3D && Cam3D.ground) return true;
   if(lvl()>=3 || !Number.isFinite(p.x)) return false; const o = projectileOwner(p), a = projectileHeading(p), r = Math.max(5,p.radius||6); ctx.save(); ctx.globalCompositeOperation = 'lighter';
   if(p.kind==='shadowSoul'){ const C = reqCol(o||{}), t = gameTime*6+(p.soulAngle||0)*5; ctx.translate(p.x,p.y-16+sin(t)*3); ctx.rotate(a); ctx.globalAlpha = .9; ctx.drawImage(tint('glow',C[0]),-r*4,-r*4,r*8,r*8); ctx.drawImage(tint('soul'+(((p.soulAngle||0)*9|0)%3),C[1]),-r*5,-r*1.7,r*7.4,r*3.4); ctx.restore(); if(R()<.5*lod()) add({x:p.x,y:p.y,z:16,c:C[0],r0:8,r1:1,life:.4}); if(R()<.16*lod()) E.smoke(p.x,p.y,'#080203',1,24); return true; }
   const th = o&&o.def?themeOf(o):null, c = th?skinC(o,th.c[0]):hexOf(p.color), n = performance.now(), big = p.isSpell?1.5:1; ctx.translate(p.x,p.y-12); ctx.rotate(a); ctx.globalAlpha = .75; ctx.drawImage(tint('glow',c),-r*3.4*big,-r*3.4*big,r*6.8*big,r*6.8*big); ctx.globalAlpha = 1; ctx.drawImage(tint('spark',c),-r*6.5*big,-r*1.1*big,r*8*big,r*2.2*big); ctx.drawImage(tint('spark','#ffffff'),-r*3*big,-r*.5*big,r*4.2*big,r*big); ctx.restore();

@@ -542,7 +542,7 @@ let gameMode = 'turbo';
 /* true во время онлайн-матча: возрождение и счёт убийств/смертей ведёт сервер, а не локальная симуляция */
 let onlineMatchActive = false;
 /* 0.11.0: точка подключения онлайна. Пока матч офлайновый, NET.on === false и ничего не меняется. */
-const NET = window.NET = {on:false, host:true, owns:() => true, mayHurt:() => true, hurt:() => false};
+const NET = window.NET = {summon:() => {}, on:false, host:true, owns:() => true, mayHurt:() => true, hurt:() => false};
 function gameModeCfg(){ return GAME_MODES[gameMode] || GAME_MODES.turbo; }
 const BOT_FARM_PHASE_TIME = 180;
 const BOT_SCENARIO_NAMES = [
@@ -3487,6 +3487,7 @@ function updateDamageNumbers(dt){
 const LBL = new Map(); let lblScale = 0;
 const lblMeasure = document.createElement('canvas').getContext('2d');
 function drawLabel(str, x, y, font, size, fill, lw){
+  if(window.Cam3D && Cam3D.ground) return;
   if(!str) return;
   const sc = Math.max(1, Math.min(2, appliedRenderScale || 1));
   if(sc !== lblScale || LBL.size > 700){ LBL.clear(); lblScale = sc; }
@@ -12029,6 +12030,7 @@ function updateCore(dt){
     if(u.type==='hero'||u.dead) continue;
     if(NET.on && !NET.host && u.nid){ NET.puppet(u, dt); continue; }
     u.update(dt);
+    if(NET.on && u.type==='summon') NET.summon(u, dt);          /* 0.14.0: призванные существа и копии стоят там же, где у их хозяина */
   }
   pX();
 
@@ -12874,6 +12876,7 @@ function drawFog(){
 }
 
 function screenToWorld(sx, sy){
+  if(window.Cam3D && Cam3D.on) return Cam3D.pick(sx, sy);
   return {x: sx - VW/2 + cam.x, y: sy - VH/2 + cam.y};
 }
 
@@ -14860,6 +14863,7 @@ function drawStatusFx(u){
 /* 0.11.0: картинка юнита — из атласа видеокарты (js/render/gl-models.js), без неё — прежние спрайты */
 const NO_SPR = {none:true, ax:0, ay:0};
 function drawSpr3D(s, x, y){
+  if(window.Cam3D && Cam3D.ground) return;
   if(s.gl){ ctx.drawImage(s.canvas, s.sx, s.sy, s.sw, s.sh, x, y, s.w, s.h); return; }
   ctx.drawImage(s.canvas, x, y, s.w, s.h);
 }
@@ -16727,6 +16731,7 @@ function drawUnit(u){
 }
 
 function drawHealthBar(u){
+  if(window.Cam3D && Cam3D.ground) return;
   if(u.type==='hero' && u.aegisTimer>0){
     const pulse=0.55+0.25*Math.sin(gameTime*5);
     ctx.save();
@@ -24421,6 +24426,8 @@ function loop(now){
         cam.y = playerHero && Number.isFinite(playerHero.y) ? playerHero.y : WORLD/2;
         cameraManual = false;
       }
+      const c3 = !!(window.Cam3D && Cam3D.frame(dt));   /* 0.14.0: приближённая камера рисует мир сама — js/render/camera3d.js */
+      if(!c3){
       ctx.save();
       ctx.translate(-cam.x + VW/2 + fx973SX(), -cam.y + VH/2 + fx973SY());
       terrainFrameIndex++;
@@ -24479,6 +24486,8 @@ function loop(now){
       const pdBl = pdT();
       if(bloomActive()){ try { Engine.Bloom.apply(ctx, canvas, 0.2); } catch(err) {} }
       pdE('fog', pdBl);
+      }
+      if(window.Cam3D) Cam3D.over();
       if(window.SpellFX && perfLevel < 3) SpellFX.post(ctx);
       const pdHu = pdT();
       drawMinimap();

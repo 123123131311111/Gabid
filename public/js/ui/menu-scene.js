@@ -73,5 +73,5 @@ const draft0 = drawDraftBackdrop; drawDraftBackdrop = function(now){ if(!ok()) r
 const ll0 = lineupLayers; lineupLayers = function(side){ if(!ok()) return ll0.apply(this,arguments); const key = side+'|3d|'+VW+'x'+VH, c = lineupBgCache[side]; if(c && c.key===key) return c; const LW = Math.round(VW*1.25), LH = Math.round(VH*1.1), q = layers(side?'dire':'radiant',LW,LH,Math.max(.6,Math.min(1,appliedRenderScale*.8))); const mid = mk(q.mid.width,q.mid.height), g = mid.getContext('2d'); g.drawImage(q.mid,0,0); g.drawImage(q.ground,0,0); return lineupBgCache[side] = {key,far:q.sky,mid,near:q.near,LW,LH}; };
 /* прогрев под загрузочным экраном: в меню сразу плавно */
 window.addEventListener('load',() => setTimeout(() => { try { if(ok()){ Terrain3D.warm(); scene('dire',VW,VH); } } catch(e){ console.warn('menu warm',e); } },50));
-window.MenuScene = {backdrop,bust,scene,hero:HM};
+window.MenuScene = {HEAD,tick:menuHero,backdrop,bust,scene,hero:HM};
 })();

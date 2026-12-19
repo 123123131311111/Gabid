@@ -30,7 +30,7 @@ self.onmessage = e => {
     const jobs = d.frames.map(f => ({d, f, st}));
     /* первый кадр покоя — вперёд очереди, чтобы боец появился сразу; остальные — по порядку */
     let k = 0; while(k < q.length && q[k].lead) k++;
-    jobs[0].lead = true; q.splice(k, 0, jobs[0]); const rest = jobs.slice(1); if(pr) q.splice(k + 1, 0, ...rest); else q.push(...rest); start();
+    jobs[0].lead = true; q.splice(k, 0, jobs[0]); const rest = jobs.slice(1), idle = String(d.key).endsWith('|idle'); let m = q.length; if(pr) m = k + 1; else if(!idle){ const n = q.findIndex((j, i) => i > k && String(j.d.key).endsWith('|idle')); if(n > 0) m = n; } q.splice(m, 0, ...rest); start();   /* бойцы матча важнее дыхания в меню */
   } else if(d.t === 'stream'){
     let st = streams.get(d.key); if(!st || d.reset){ if(streams.size > 6) streams.clear(); streams.set(d.key, st = {ref: null}); }
     try {
