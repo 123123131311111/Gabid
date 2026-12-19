@@ -32,7 +32,7 @@ const MODE_SIZES = {'1v1':1,'2v2':2,'3v3':3,'4v4':4};
 const RULESETS = ['turbo','allpick'];
 const WORLD_SIZE = MAP.WORLD;
 const BASES = MAP.bases;
-const TICK_MS = 50;               /* 20 раз в секунду */
+const TICK_MS = 33;               /* 30 раз в секунду: чем чаще рассылка, тем меньше лишняя задержка */
 const AWAY_AFTER = 4000;          /* через сколько мс после обрыва героем начинает играть бот */
 const LOBBY_GRACE = 15000;        /* сколько держим место в лобби после обрыва */
 const EMPTY_ROOM_TTL = 60000;     /* матч без единого игрока живёт ещё минуту */
@@ -369,7 +369,9 @@ function tickRoom(room, now){
   tickWards(room);
   const rows = [];
   for(const st of Object.values(room.state)) if(st.dirty){ st.dirty = false; rows.push(st.row); }
-  stream(room, 'st', {m:elapsed(room), h:rows});
+  const msg = {m:elapsed(room), h:rows}; room.tickN = (room.tickN || 0) + 1;
+  if(room.tickN % 45 === 1) msg.q = Object.values(room.state).map(st => [st.slot, Math.round((room.players[ownerOf(room, st)] || {}).rtt || 0)]).concat([[-1, Math.round((host && host.rtt) || 0)]]);
+  if(rows.length || room.tickN % 6 === 0 || msg.q) stream(room, 'st', msg);
   const tw = []; for(const t of Object.values(room.towers)) if(t.dirty){ t.dirty = false; tw.push([t.id, Math.round(t.hp), t.maxHp, 1, -1]); }
   if(tw.length) io.to(room.id).emit('tw', tw);
 }
@@ -546,11 +548,17 @@ io.on('connection', socket => {
   /* Визуальные события героя: удар, способность, предмет, руна; сервер только проверяет хозяина и пересылает */
   on('ev', inMatch((room, pid, d) => {
     if(typeof d !== 'object' || (d.k === 'tw' ? room.hostId !== pid : !controls(room, pid, d.s))) return;
-    if(d.k === 'cc'){ const t = room.bySlot[d.to]; if(t) toPlayer(ownerOf(room, t), 'ev', d); return; }
+    if(d.k === 'cc' || d.k === 'sh'){ const t = room.bySlot[d.to]; if(t) toPlayer(ownerOf(room, t), 'ev', d); return; }
     socket.to(room.id).emit('ev', d);
   }));
   /* Мир: только от хоста */
   on('cr', inMatch((room, pid, buf) => { if(room.hostId !== pid || !Buffer.isBuffer(buf) || buf.length > 12000) return; room.hostSeen = Date.now(); stream(room, 'cr', buf, socket.id); }));
+  /* призванные существа и копии героя: только от того, кто этим героем управляет */
+  on('su', inMatch((room, pid, d) => {
+    if(!Array.isArray(d.o) || !Array.isArray(d.r) || d.r.length > 60 || !d.o.slice(0, 8).every(s => controls(room, pid, s))) return;
+    const r = d.r.filter(q => Array.isArray(q) && q.length < 14 && controls(room, pid, q[0]));
+    stream(room, 'su', {t:num(d.t, 0, 1e13), o:d.o.slice(0, 8), r}, socket.id);
+  }));
   for(const ev of ['crn','crd']) on(ev, inMatch((room, pid, d) => { if(room.hostId === pid) socket.to(room.id).emit(ev, d); }));
   on('crh', inMatch((room, pid, list) => { if(Array.isArray(list)) toPlayer(room.hostId, 'crh', list.slice(0, 300).filter(h => controls(room, pid, h[1]))); }));
   on('world?', inMatch((room, pid) => { if(room.hostId !== pid) toPlayer(room.hostId, 'world?'); }));
